@@ -1,5 +1,5 @@
 /* reviewlog: pure logic for merging and replaying review events.
- * No I/O. rl_merge allocates; rl_state allocates a temporary copy. */
+ * No I/O. rl_merge allocates; rl_state does not. */
 #ifndef WHETC_REVIEWLOG_H
 #define WHETC_REVIEWLOG_H
 
@@ -28,7 +28,9 @@ typedef struct ReviewEvent {
  * @param out_n  receives the result length; must not be NULL.
  * @return a malloc'd array the caller frees. Never NULL on success, even when
  *         the result is empty (then *out_n is 0). Returns NULL with *out_n = 0
- *         only when allocation fails.
+ *         only on failure: if an+bn
+ *         exceeds SIZE_MAX/sizeof(ReviewEvent) (checked first, inputs are not
+ *         read) or malloc fails; both share this return, NULL with *out_n == 0.
  */
 ReviewEvent *rl_merge(const ReviewEvent *a, size_t an,
                       const ReviewEvent *b, size_t bn, size_t *out_n);
@@ -36,15 +38,17 @@ ReviewEvent *rl_merge(const ReviewEvent *a, size_t an,
 /**
  * Replay the events of one problem through SM-2.
  * Events of other problems are ignored. The input need not be sorted: events
- * are replayed in (ts, id) order. This is the only function that knows which
+ * are replayed in (ts, id, quality, device) order, so the result does not
+ * depend on input order. Events of the problem that are identical in all
+ * those fields (same id repeated) are applied once. No allocation; cannot
+ * fail. Cost is O(k*n) for k matching events. This is the only function that knows which
  * scheduling algorithm is in use.
  * @param evs      events (may be NULL when n is 0).
  * @param n        number of events.
  * @param problem  problem slug to select.
  * @param due_ts   if not NULL, receives last review ts + interval_days*86400,
  *                 or 0 when the problem was never reviewed.
- * @return the resulting state; sm2_initial() when never reviewed. On
- *         allocation failure returns sm2_initial() and sets *due_ts to 0.
+ * @return the resulting state; sm2_initial() when never reviewed.
  */
 Sm2State rl_state(const ReviewEvent *evs, size_t n, const char *problem,
                   int64_t *due_ts);

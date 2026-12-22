@@ -1,3 +1,4 @@
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include "t.h"
@@ -169,6 +170,44 @@ static void replay_ignores_other_problems(void)
     T_EQ_INT(due, 2000 + 6 * 86400);
 }
 
+static void replay_applies_identical_duplicates_once(void)
+{
+    ReviewEvent evs[] = {ev("e1", "p", 1000, 5, "d"), ev("e1", "p", 1000, 5, "d"),
+                         ev("e2", "p", 2000, 5, "d")};
+    int64_t due = 0;
+    Sm2State s = rl_state(evs, 3, "p", &due);
+    T_EQ_INT(s.reps, 2);
+    T_EQ_INT(s.interval_days, 6);
+    T_EQ_INT(due, 2000 + 6 * 86400);
+}
+
+static void replay_same_ts_id_different_quality_is_order_independent(void)
+{
+    ReviewEvent x[] = {ev("e", "p", 1000, 5, "d"), ev("e", "p", 1000, 1, "d")};
+    ReviewEvent y[] = {ev("e", "p", 1000, 1, "d"), ev("e", "p", 1000, 5, "d")};
+    int64_t d1 = 0, d2 = 0;
+    Sm2State s1 = rl_state(x, 2, "p", &d1);
+    Sm2State s2 = rl_state(y, 2, "p", &d2);
+    T_EQ_INT(s1.reps, s2.reps);
+    T_EQ_INT(s1.interval_days, s2.interval_days);
+    T_EQ_INT(s1.ease_milli, s2.ease_milli);
+    T_EQ_INT(d1, d2);
+    T_EQ_INT(s1.reps, 1); /* q=1 then q=5 */
+}
+
+static void merge_size_overflow_returns_null(void)
+{
+    ReviewEvent one = ev("a", "p", 1, 4, "d");
+    size_t n = 99;
+    ReviewEvent *m = rl_merge(&one, SIZE_MAX / 2, &one, SIZE_MAX / 2, &n);
+    T_CHECK(m == NULL);
+    T_EQ_INT(n, 0);
+    n = 99;
+    m = rl_merge(&one, SIZE_MAX, &one, 2, &n);
+    T_CHECK(m == NULL);
+    T_EQ_INT(n, 0);
+}
+
 int main(void)
 {
     T_RUN(merge_is_union_by_id);
@@ -178,5 +217,8 @@ int main(void)
     T_RUN(duplicate_ids_with_different_data_keep_first_by_ts_then_id);
     T_RUN(replay_matches_sm2_vectors);
     T_RUN(replay_ignores_other_problems);
+    T_RUN(replay_applies_identical_duplicates_once);
+    T_RUN(replay_same_ts_id_different_quality_is_order_independent);
+    T_RUN(merge_size_overflow_returns_null);
     return t_summary();
 }

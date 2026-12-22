@@ -1,4 +1,5 @@
 #include "reviewlog.h"
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -41,6 +42,11 @@ static int rl_cmp_id_content(const void *pa, const void *pb)
 ReviewEvent *rl_merge(const ReviewEvent *a, size_t an,
                       const ReviewEvent *b, size_t bn, size_t *out_n)
 {
+    if (an > SIZE_MAX / sizeof(ReviewEvent) || bn > SIZE_MAX / sizeof(ReviewEvent) ||
+        an + bn > SIZE_MAX / sizeof(ReviewEvent)) {
+        *out_n = 0;
+        return NULL;
+    }
     size_t total = an + bn;
     ReviewEvent *buf = malloc((total > 0 ? total : 1) * sizeof *buf);
     if (buf == NULL) {
@@ -67,32 +73,52 @@ ReviewEvent *rl_merge(const ReviewEvent *a, size_t an,
     return buf;
 }
 
+/* Total order used by replay: (ts, id, quality, device). Events of one
+ * problem that compare equal are identical copies and are applied once. */
+static int rl_cmp_replay(const ReviewEvent *x, const ReviewEvent *y)
+{
+    int c = rl_cmp_i64(x->ts, y->ts);
+    if (c == 0) {
+        c = strcmp(x->id, y->id);
+    }
+    if (c == 0) {
+        c = (x->quality > y->quality) - (x->quality < y->quality);
+    }
+    if (c == 0) {
+        c = strcmp(x->device, y->device);
+    }
+    return c;
+}
+
 Sm2State rl_state(const ReviewEvent *evs, size_t n, const char *problem,
                   int64_t *due_ts)
 {
     Sm2State s = sm2_initial();
+    const ReviewEvent *prev = NULL;
     if (due_ts != NULL) {
         *due_ts = 0;
     }
-    ReviewEvent *sel = malloc((n > 0 ? n : 1) * sizeof *sel);
-    if (sel == NULL) {
-        return s;
-    }
-    size_t m = 0;
-    for (size_t i = 0; i < n; i++) {
-        if (strcmp(evs[i].problem, problem) == 0) {
-            sel[m++] = evs[i];
+    for (;;) {
+        const ReviewEvent *next = NULL;
+        for (size_t i = 0; i < n; i++) {
+            if (strcmp(evs[i].problem, problem) != 0) {
+                continue;
+            }
+            if (prev != NULL && rl_cmp_replay(&evs[i], prev) <= 0) {
+                continue;
+            }
+            if (next == NULL || rl_cmp_replay(&evs[i], next) < 0) {
+                next = &evs[i];
+            }
         }
-    }
-    if (m > 0) {
-        qsort(sel, m, sizeof *sel, rl_cmp_ts_id);
-        for (size_t i = 0; i < m; i++) {
-            s = sm2_next(s, sel[i].quality);
+        if (next == NULL) {
+            break;
         }
+        s = sm2_next(s, next->quality);
         if (due_ts != NULL) {
-            *due_ts = sel[m - 1].ts + (int64_t)s.interval_days * RL_SECONDS_PER_DAY;
+            *due_ts = next->ts + (int64_t)s.interval_days * RL_SECONDS_PER_DAY;
         }
+        prev = next;
     }
-    free(sel);
     return s;
 }
