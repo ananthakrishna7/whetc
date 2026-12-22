@@ -33,6 +33,7 @@ typedef struct RunSpec {
     long cpu_s;              /**< RLIMIT_CPU seconds, 0 = none */
     long as_bytes;           /**< RLIMIT_AS bytes, 0 = none */
     size_t out_cap;          /**< stdout capture cap */
+    size_t err_cap;          /**< stderr bytes kept (the rest is read and discarded) */
 } RunSpec;
 
 typedef enum RunStatus { RUN_DONE, RUN_TIMEOUT, RUN_OVERFLOW, RUN_FAIL } RunStatus;
@@ -43,8 +44,10 @@ typedef struct RunOut {
     int wstatus;             /**< waitpid status when RUN_DONE */
     char *out;
     size_t len;
-    char err[ERR_KEEP + 1];  /**< stderr excerpt */
+    size_t outcap;           /**< allocated size of out */
+    char *err;               /**< stderr kept up to err_cap; malloc'd, NUL-terminated */
     size_t errlen;
+    size_t errcap;           /**< allocated size of err */
     int ms;
     char why[128];           /**< RUN_FAIL reason */
 } RunOut;
@@ -69,6 +72,13 @@ static long mono_ms(void)
     return (long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+#if defined(__GNUC__) || defined(__clang__)
+#define PRINTF_FMT(f, a) __attribute__((format(printf, f, a)))
+#else
+#define PRINTF_FMT(f, a)
+#endif
+
+static void set_detail(JudgeResult *r, const char *fmt, ...) PRINTF_FMT(2, 3);
 static void set_detail(JudgeResult *r, const char *fmt, ...)
 {
     va_list ap;
@@ -102,56 +112,84 @@ static int set_nonblock_cloexec(int fd)
     return 0;
 }
 
-/* Drain what is readable now from fd. Returns 1 at EOF (or hard error), 0 if
- * more may come. stdout data goes to ro->out (overflow sets *over), stderr
- * data is kept up to ERR_KEEP bytes. */
-static int drain(int fd, int is_out, const RunSpec *sp, RunOut *ro, int *over)
+/* Grow *buf (currently *cap bytes) geometrically so it holds at least need
+ * bytes. Returns 0 on success, -1 if out of memory. */
+static int grow(char **buf, size_t *cap, size_t need)
 {
+    if (need <= *cap)
+        return 0;
+    size_t nc = *cap < 256 ? 256 : *cap;
+    while (nc < need)
+        nc *= 2;
+    char *nb = realloc(*buf, nc);
+    if (nb == NULL)
+        return -1;
+    *buf = nb;
+    *cap = nc;
+    return 0;
+}
+
+/* Drain what is readable now from fd, but not past the deadline. Returns 1 at
+ * EOF (or hard error), 0 if more may come. stdout data goes to ro->out
+ * (overflow sets *over); stderr data is kept up to sp->err_cap bytes and the
+ * rest is read and discarded, so a flood cannot grow memory. */
+static int drain(int fd, int is_out, const RunSpec *sp, RunOut *ro, int *over, long deadline)
+{
+    char tmp[65536];
     for (;;) {
+        if (mono_ms() >= deadline)
+            return 0; /* the poll loop notices the timeout */
+        ssize_t n;
         if (is_out) {
-            size_t want = 65536;
+            size_t want = sizeof tmp;
             size_t room = sp->out_cap + 1 - ro->len;
             if (want > room)
                 want = room;
-            char *nb = realloc(ro->out, ro->len + want + 1);
-            if (nb == NULL) {
+            if (grow(&ro->out, &ro->outcap, ro->len + want + 1) != 0) {
                 errno = ENOMEM;
                 fail(ro, "realloc");
                 return 1;
             }
-            ro->out = nb;
-            ssize_t n = read(fd, ro->out + ro->len, want);
-            if (n > 0) {
+            n = read(fd, ro->out + ro->len, want);
+        } else {
+            n = read(fd, tmp, sizeof tmp);
+        }
+        if (n > 0) {
+            if (is_out) {
                 ro->len += (size_t)n;
                 if (ro->len > sp->out_cap) {
                     *over = 1;
                     return 0;
                 }
-                continue;
-            }
-            if (n < 0 && errno == EINTR)
-                continue;
-            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
-                return 0;
-            return 1;
-        } else {
-            char tmp[4096];
-            ssize_t n = read(fd, tmp, sizeof tmp);
-            if (n > 0) {
+            } else {
                 size_t take = (size_t)n;
-                if (take > ERR_KEEP - ro->errlen)
-                    take = ERR_KEEP - ro->errlen;
-                memcpy(ro->err + ro->errlen, tmp, take);
-                ro->errlen += take;
-                continue;
+                if (take > sp->err_cap - ro->errlen)
+                    take = sp->err_cap - ro->errlen;
+                if (take > 0) {
+                    if (grow(&ro->err, &ro->errcap, ro->errlen + take + 1) != 0) {
+                        errno = ENOMEM;
+                        fail(ro, "realloc");
+                        return 1;
+                    }
+                    memcpy(ro->err + ro->errlen, tmp, take);
+                    ro->errlen += take;
+                }
             }
-            if (n < 0 && errno == EINTR)
-                continue;
-            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
-                return 0;
-            return 1;
+            continue;
         }
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+            return 0;
+        return 1;
     }
+}
+
+static void run_free(RunOut *ro)
+{
+    free(ro->out);
+    free(ro->err);
+    ro->out = ro->err = NULL;
 }
 
 /* Reap pid (blocking, EINTR-safe). */
@@ -167,7 +205,14 @@ static int reap(pid_t pid, int *wstatus)
 static void child_exec(const RunSpec *sp, int inf, const int op[2], const int ep[2])
 {
     struct rlimit rl;
+    sigset_t none;
     setpgid(0, 0);
+    /* Do not inherit the judge's signal state: default dispositions, empty mask. */
+    signal(SIGPIPE, SIG_DFL);
+    signal(SIGXCPU, SIG_DFL);
+    signal(SIGCHLD, SIG_DFL);
+    sigemptyset(&none);
+    sigprocmask(SIG_SETMASK, &none, NULL);
     if (sp->cwd != NULL && chdir(sp->cwd) != 0)
         _exit(126);
     if (dup2(inf, 0) < 0 || dup2(op[1], 1) < 0 ||
@@ -196,14 +241,18 @@ static void run_cmd(const RunSpec *sp, RunOut *ro)
     int inf = -1, op[2] = {-1, -1}, ep[2] = {-1, -1};
     long t0 = mono_ms();
     pid_t pid;
+    struct sigaction dfl, oldchld;
+    int chld_saved = 0;
 
     ro->out = malloc(1);
-    if (ro->out == NULL) {
+    ro->err = malloc(1);
+    if (ro->out == NULL || ro->err == NULL) {
         errno = ENOMEM;
         fail(ro, "malloc");
         return;
     }
-    ro->out[0] = '\0';
+    ro->out[0] = ro->err[0] = '\0';
+    ro->outcap = ro->errcap = 1;
     inf = open(sp->stdin_path != NULL ? sp->stdin_path : "/dev/null", O_RDONLY | O_CLOEXEC);
     if (inf < 0) {
         fail(ro, sp->stdin_path != NULL ? sp->stdin_path : "/dev/null");
@@ -233,6 +282,16 @@ static void run_cmd(const RunSpec *sp, RunOut *ro)
             }
         }
     }
+    /* waitid/waitpid must not depend on the caller's SIGCHLD disposition: with
+     * SIG_IGN children are auto-reaped and waitid fails with ECHILD. */
+    memset(&dfl, 0, sizeof dfl);
+    dfl.sa_handler = SIG_DFL;
+    sigemptyset(&dfl.sa_mask);
+    if (sigaction(SIGCHLD, &dfl, &oldchld) != 0) {
+        fail(ro, "sigaction");
+        goto cleanup;
+    }
+    chld_saved = 1;
     fflush(NULL);
     pid = fork();
     if (pid < 0) {
@@ -274,7 +333,7 @@ static void run_cmd(const RunSpec *sp, RunOut *ro)
                 if (pf[i].revents == 0)
                     continue;
                 int fd = idx[i] == 0 ? op[0] : ep[0];
-                if (drain(fd, idx[i] == 0, sp, ro, &over))
+                if (drain(fd, idx[i] == 0, sp, ro, &over, deadline))
                     close_fd(idx[i] == 0 ? &op[0] : &ep[0]);
             }
         }
@@ -317,6 +376,8 @@ static void run_cmd(const RunSpec *sp, RunOut *ro)
         ro->len = sp->out_cap;
     ro->err[ro->errlen] = '\0';
 cleanup:
+    if (chld_saved)
+        sigaction(SIGCHLD, &oldchld, NULL);
     close_fd(&inf);
     close_fd(&op[0]);
     close_fd(&op[1]);
@@ -382,53 +443,93 @@ static void add_stderr(JudgeResult *r, const RunOut *ro)
         snprintf(r->detail + have, sizeof r->detail - have, "\nstderr: %s", ro->err);
 }
 
-static JudgeResult compile_error(const char *fmt, const char *a)
+static JudgeResult compile_error(const char *fmt, ...) PRINTF_FMT(1, 2);
+static JudgeResult compile_error(const char *fmt, ...)
 {
     JudgeResult r;
+    va_list ap;
     memset(&r, 0, sizeof r);
     r.verdict = V_CE;
-    set_detail(&r, fmt, a);
+    va_start(ap, fmt);
+    vsnprintf(r.detail, sizeof r.detail, fmt, ap);
+    va_end(ap);
     return r;
+}
+
+/** Resolved, quoted paths shared by judge_run and judge_debug (internal). */
+typedef struct Paths {
+    char src[PATHBUF], wd[PATHBUF], bin[PATHBUF + 16];
+    char qsrc[QBUF], qout[QBUF];
+} Paths;
+
+/* Fill pa. Returns 0, or -1 with a message in why. missing is set to 1 if the
+ * solution file does not exist. */
+static int paths_init(Paths *pa, const char *solution_path, const char *workdir,
+                      char *why, size_t whylen, int *missing)
+{
+    *missing = 0;
+    if (realpath(solution_path, pa->src) == NULL) {
+        *missing = 1;
+        snprintf(why, whylen, "solution file not found: %s", solution_path);
+        return -1;
+    }
+    if (realpath(workdir, pa->wd) == NULL) {
+        snprintf(why, whylen, "internal error: workdir not accessible: %s", workdir);
+        return -1;
+    }
+    if ((size_t)snprintf(pa->bin, sizeof pa->bin, "%s/solution.bin", pa->wd) >= sizeof pa->bin ||
+        lang_shell_quote(pa->src, pa->qsrc, sizeof pa->qsrc) != 0 ||
+        lang_shell_quote(pa->bin, pa->qout, sizeof pa->qout) != 0) {
+        snprintf(why, whylen, "internal error: path too long");
+        return -1;
+    }
+    return 0;
+}
+
+/* Run the compile template (merged stdout+stderr). Returns 0 if it succeeded;
+ * otherwise -1 with ro filled in, or -2 if the template cannot be expanded. */
+static int compile_step(const char *tmpl, const Paths *pa, RunOut *ro)
+{
+    char cmd[QBUF * 2 + 300];
+    RunSpec sp;
+    if (lang_expand(tmpl, pa->qsrc, pa->qout, cmd, sizeof cmd) != 0)
+        return -2;
+    memset(&sp, 0, sizeof sp);
+    sp.cmd = cmd; sp.cwd = pa->wd; sp.merge_err = 1;
+    sp.timeout_ms = COMPILE_MS; sp.out_cap = COMPILE_CAP; sp.err_cap = ERR_KEEP;
+    run_cmd(&sp, ro);
+    return ro->status == RUN_DONE && ro->wstatus == 0 ? 0 : -1;
 }
 
 JudgeResult judge_run(const Problem *p, const Lang *l, const char *solution_path,
                       const char *workdir)
 {
     JudgeResult r;
-    char src[PATHBUF], wd[PATHBUF], bin[PATHBUF + 16];
-    char qsrc[QBUF], qout[QBUF], cmd[QBUF * 2 + 300];
+    Paths pa;
+    char why[256], cmd[QBUF * 2 + 300];
+    int missing;
     memset(&r, 0, sizeof r);
     r.verdict = V_RE;
     if (p == NULL || l == NULL || solution_path == NULL || workdir == NULL) {
         set_detail(&r, "internal error: null argument");
         return r;
     }
-    if (realpath(solution_path, src) == NULL)
-        return compile_error("solution file not found: %s", solution_path);
-    if (realpath(workdir, wd) == NULL) {
-        set_detail(&r, "internal error: workdir not accessible: %s", workdir);
+    if (paths_init(&pa, solution_path, workdir, why, sizeof why, &missing) != 0) {
+        if (missing)
+            return compile_error("%s", why);
+        set_detail(&r, "%s", why);
         return r;
     }
-    if ((size_t)snprintf(bin, sizeof bin, "%s/solution.bin", wd) >= sizeof bin ||
-        lang_shell_quote(src, qsrc, sizeof qsrc) != 0 ||
-        lang_shell_quote(bin, qout, sizeof qout) != 0) {
-        set_detail(&r, "internal error: path too long");
-        return r;
-    }
+    const char *wd = pa.wd;
 
     if (l->compile[0] != '\0') {
-        RunSpec sp;
         RunOut ro;
-        if (lang_expand(l->compile, qsrc, qout, cmd, sizeof cmd) != 0) {
+        int crc = compile_step(l->compile, &pa, &ro);
+        if (crc == -2) {
             set_detail(&r, "internal error: bad compile command");
             return r;
         }
-        memset(&sp, 0, sizeof sp);
-        sp.cmd = cmd; sp.cwd = wd; sp.merge_err = 1;
-        sp.timeout_ms = COMPILE_MS; sp.out_cap = COMPILE_CAP;
-        run_cmd(&sp, &ro);
-        int ok = ro.status == RUN_DONE && ro.wstatus == 0;
-        if (!ok) {
+        if (crc != 0) {
             r.verdict = V_CE;
             if (ro.status == RUN_FAIL) {
                 r.verdict = V_RE;
@@ -441,12 +542,12 @@ JudgeResult judge_run(const Problem *p, const Lang *l, const char *solution_path
                     set_detail(&r, "compilation failed");
             }
         }
-        free(ro.out);
-        if (!ok)
+        run_free(&ro);
+        if (crc != 0)
             return r;
     }
 
-    if (lang_expand(l->run, qsrc, qout, cmd, sizeof cmd) != 0) {
+    if (lang_expand(l->run, pa.qsrc, pa.qout, cmd, sizeof cmd) != 0) {
         set_detail(&r, "internal error: bad run command");
         return r;
     }
@@ -462,7 +563,7 @@ JudgeResult judge_run(const Problem *p, const Lang *l, const char *solution_path
         sp.timeout_ms = p->time_ms;
         sp.cpu_s = (p->time_ms + 999) / 1000 + 1;
         sp.as_bytes = (long)p->mem_mb * 1024 * 1024;
-        sp.out_cap = OUT_CAP;
+        sp.out_cap = OUT_CAP; sp.err_cap = ERR_KEEP;
         run_cmd(&sp, &ro);
         if (ro.ms > r.ms)
             r.ms = ro.ms;
@@ -508,9 +609,10 @@ JudgeResult judge_run(const Problem *p, const Lang *l, const char *solution_path
                 r.verdict = V_RE;
                 set_detail(&r, "internal error: cannot read %s", outpath);
             } else {
-                if (output_equal(exp, ro.out)) {
+                if (strlen(ro.out) == ro.len && output_equal(exp, ro.out)) {
+                    /* an embedded NUL would make output_equal see a truncated string */
                     free(exp);
-                    free(ro.out);
+                    run_free(&ro);
                     continue;
                 }
                 r.verdict = V_WA;
@@ -519,9 +621,93 @@ JudgeResult judge_run(const Problem *p, const Lang *l, const char *solution_path
                 free(exp);
             }
         }
-        free(ro.out);
+        run_free(&ro);
         return r;
     }
     r.failed_test = 0;
     return r;
+}
+
+#define DEBUG_ERR_CAP ((size_t)1 << 20)
+
+int judge_debug(const Problem *p, const Lang *l, const char *solution_path, size_t test_index,
+                const char *workdir, FILE *out)
+{
+    Paths pa;
+    char why[256], cmd[QBUF * 2 + 300], inpath[PATHBUF + 32];
+    int missing;
+    RunSpec sp;
+    RunOut ro;
+
+    if (out == NULL)
+        return -1;
+    if (p == NULL || l == NULL || solution_path == NULL || workdir == NULL) {
+        fprintf(out, "internal error: null argument\n");
+        return -1;
+    }
+    if (test_index >= p->ntests) {
+        fprintf(out, "no such test: index %zu, but the problem has %zu test(s)\n", test_index,
+                p->ntests);
+        return -1;
+    }
+    if (paths_init(&pa, solution_path, workdir, why, sizeof why, &missing) != 0) {
+        fprintf(out, "%s\n", why);
+        return -1;
+    }
+    const char *ctmpl = l->debug_compile[0] != '\0' ? l->debug_compile : l->compile;
+    if (ctmpl[0] != '\0') {
+        int crc = compile_step(ctmpl, &pa, &ro);
+        if (crc == -2) {
+            fprintf(out, "internal error: bad debug compile command\n");
+            return -1;
+        }
+        if (crc != 0) {
+            if (ro.status == RUN_FAIL)
+                fprintf(out, "internal error: %s\n", ro.why);
+            else if (ro.status == RUN_TIMEOUT)
+                fprintf(out, "build timed out after %d s\n", COMPILE_MS / 1000);
+            else {
+                fprintf(out, "== build failed ==\n");
+                fwrite(ro.out, 1, ro.len, out);
+            }
+            run_free(&ro);
+            return -1;
+        }
+        run_free(&ro);
+    }
+    if (lang_expand(l->debug_run, pa.qsrc, pa.qout, cmd, sizeof cmd) != 0) {
+        fprintf(out, "internal error: bad debug run command\n");
+        return -1;
+    }
+    problem_test_path(p, test_index, 0, inpath, sizeof inpath);
+    memset(&sp, 0, sizeof sp);
+    sp.cmd = cmd; sp.cwd = pa.wd; sp.stdin_path = inpath;
+    sp.timeout_ms = p->time_ms;
+    sp.cpu_s = (p->time_ms + 999) / 1000 + 1;
+    sp.out_cap = OUT_CAP; sp.err_cap = DEBUG_ERR_CAP; /* no RLIMIT_AS: ASan needs the address space */
+    run_cmd(&sp, &ro);
+    if (ro.status == RUN_FAIL) {
+        fprintf(out, "internal error: %s\n", ro.why);
+        run_free(&ro);
+        return -1;
+    }
+    fprintf(out, "== stdout ==\n");
+    fwrite(ro.out, 1, ro.len, out);
+    if (ro.len > 0 && ro.out[ro.len - 1] != '\n')
+        fputc('\n', out);
+    fprintf(out, "== stderr ==\n");
+    fwrite(ro.err, 1, ro.errlen, out);
+    if (ro.errlen > 0 && ro.err[ro.errlen - 1] != '\n')
+        fputc('\n', out);
+    if (ro.status == RUN_TIMEOUT)
+        fprintf(out, "== exit: timed out after %d ms ==\n", p->time_ms);
+    else if (ro.status == RUN_OVERFLOW)
+        fprintf(out, "== exit: output exceeded 16 MiB (truncated) ==\n");
+    else if (WIFSIGNALED(ro.wstatus))
+        fprintf(out, "== exit: killed by %s (%d) ==\n", sig_name(WTERMSIG(ro.wstatus)),
+                WTERMSIG(ro.wstatus));
+    else
+        fprintf(out, "== exit: %d ==\n", WEXITSTATUS(ro.wstatus));
+    run_free(&ro);
+    return 0;
 }

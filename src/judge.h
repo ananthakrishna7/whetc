@@ -3,6 +3,7 @@
 #define WHETC_JUDGE_H
 
 #include <stddef.h>
+#include <stdio.h>
 #include "lang.h"
 #include "problem.h"
 
@@ -41,6 +42,32 @@ typedef struct JudgeResult {
  */
 JudgeResult judge_run(const Problem *p, const Lang *l, const char *solution_path,
                       const char *workdir);
+
+/**
+ * Rebuild a solution for debugging and run one test, writing everything it
+ * printed to out. Compiles with l->debug_compile (falling back to l->compile
+ * when that is empty), then runs test test_index with l->debug_run through the
+ * same runner and limits as judge_run (wall-clock limit, 16 MiB stdout cap,
+ * process-group kill) except RLIMIT_AS, which is not applied because
+ * AddressSanitizer needs a large address space. The test input is fed on stdin.
+ * Output written to out: "== stdout ==" and the captured stdout, "== stderr =="
+ * and the captured stderr (sanitizer reports and Python tracebacks are there),
+ * then a final "== exit: ... ==" line (exit code, signal, timeout or overflow).
+ * A nonzero exit or a crash is NOT an error. If the build fails, its output is
+ * written to out and -1 is returned.
+ * @param p             problem.
+ * @param l             language.
+ * @param solution_path solution source file; resolved with realpath().
+ * @param test_index    0-based test number; must be < p->ntests.
+ * @param workdir       existing writable directory; the binary is written to
+ *                      <workdir>/solution.bin.
+ * @param out           stream receiving the report; must not be NULL.
+ * @return 0 if the solution ran (whatever its outcome); -1 if the build failed,
+ *         test_index is out of range or an internal error occurred (a one-line
+ *         explanation or the build output is written to out).
+ */
+int judge_debug(const Problem *p, const Lang *l, const char *solution_path, size_t test_index,
+                const char *workdir, FILE *out);
 
 /**
  * Short name of a verdict.

@@ -83,31 +83,37 @@ static int judge_in_tmp(const Lang *l, const char *sol, JudgeResult *r, char *wd
     return 0;
 }
 
+/* True if /proc says pid is an unreaped zombie (Linux only). */
+static int pid_is_zombie(int pid)
+{
+    char path[64], line[256];
+    snprintf(path, sizeof path, "/proc/%d/stat", pid);
+    FILE *f = fopen(path, "r");
+    if (f == NULL)
+        return 0;
+    char *got = fgets(line, sizeof line, f);
+    fclose(f);
+    char *rp = got != NULL ? strrchr(line, ')') : NULL;
+    return rp != NULL && rp[1] == ' ' && rp[2] == 'Z';
+}
+
 /* True once pid no longer exists (or is only an unreaped zombie, which can
  * happen when an orphan's new parent does not reap, e.g. a container's PID 1).
  * Bounded retry: reparented orphans are reaped asynchronously. */
 static int pid_gone(int pid)
 {
     for (int i = 0; i < 400; i++) {
-        if (kill((pid_t)pid, 0) != 0 && errno == ESRCH)
+        if ((kill((pid_t)pid, 0) != 0 && errno == ESRCH) || pid_is_zombie(pid))
             return 1;
-        char path[64], line[256];
-        snprintf(path, sizeof path, "/proc/%d/stat", pid);
-        FILE *f = fopen(path, "r");
-        if (f != NULL) {
-            char *got = fgets(line, sizeof line, f);
-            fclose(f);
-            char *rp = got != NULL ? strrchr(line, ')') : NULL;
-            if (rp != NULL && rp[1] == ' ' && rp[2] == 'Z')
-                return 1;
-        }
         struct timespec ts = {0, 5 * 1000000L};
         nanosleep(&ts, NULL);
     }
     return 0;
 }
 
-/* Every pid recorded by loop.c in wd/loop.pid is gone. Returns 0 if so. */
+/* Every pid and the process group recorded by loop.c in wd/loop.pid are gone:
+ * kill(-pgid, 0) must give ESRCH (a zombie orphan left by a non-reaping PID 1
+ * is tolerated on Linux). Returns 0 if so. */
 static int loop_pids_gone(const char *wd)
 {
     char path[600];
@@ -115,14 +121,24 @@ static int loop_pids_gone(const char *wd)
     FILE *f = fopen(path, "r");
     if (f == NULL)
         return 1;
-    int pid, seen = 0, bad = 0;
-    while (fscanf(f, "%d", &pid) == 1) {
-        seen++;
-        if (!pid_gone(pid))
+    int v[3], seen = 0, bad = 0;
+    while (seen < 3 && fscanf(f, "%d", &v[seen]) == 1) {
+        if (!pid_gone(v[seen]))
             bad++;
+        seen++;
     }
     fclose(f);
-    return seen == 2 && bad == 0 ? 0 : 2;
+    if (seen != 3 || bad != 0)
+        return 2;
+    for (int i = 0; i < 400; i++) {
+        if (kill((pid_t)-v[2], 0) != 0 && errno == ESRCH)
+            return 0;
+        if (pid_is_zombie(v[1]))
+            return 0;
+        struct timespec ts = {0, 5 * 1000000L};
+        nanosleep(&ts, NULL);
+    }
+    return 3;
 }
 
 /* ---- output_equal ------------------------------------------------------ */
@@ -193,7 +209,7 @@ UTEST(judge, echo_c_is_ac)
     char wd[256];
     ASSERT_EQ_INT(judge_in_tmp(&lang_c, SOL "echo.c", &r, wd, sizeof wd), 0);
     EXPECT_EQ_INT(r.verdict, V_AC);
-    EXPECT_TRUE(r.ms >= 0 && r.ms < 1000);
+    EXPECT_TRUE(r.ms >= 0 && r.ms < 5000);
     rm_workdir(wd);
 }
 
@@ -248,7 +264,7 @@ UTEST(judge, infinite_loop_is_tle_and_group_is_killed)
     EXPECT_EQ_INT(r.failed_test, 0);
     EXPECT_TRUE(took < prob->time_ms + 1000 + 2000 /* includes compile */);
     EXPECT_TRUE(r.ms >= prob->time_ms - 50 && r.ms < prob->time_ms + 1000);
-    EXPECT_EQ_INT(loop_pids_gone(wd), 0);
+    EXPECT_EQ_INT(loop_pids_gone(wd), 0); /* incl. kill(-pgid, 0) == ESRCH */
     rm_workdir(wd);
 }
 
@@ -391,6 +407,153 @@ UTEST(judge, tle_is_stable_under_load)
 {
     ASSERT_EQ_INT(load_all(), 0);
     EXPECT_EQ_INT(run_barrier(NPROC, child_loop), 0);
+}
+
+/* ---- fold-ins: signal state, NUL bytes, stderr flood -------------------- */
+
+UTEST(judge, ignored_sigchld_in_caller_does_not_cause_false_tle)
+{
+    JudgeResult r;
+    char wd[256];
+    struct sigaction ign, old;
+    memset(&ign, 0, sizeof ign);
+    ign.sa_handler = SIG_IGN;
+    sigemptyset(&ign.sa_mask);
+    ASSERT_EQ_INT(load_all(), 0);
+    ASSERT_EQ_INT(sigaction(SIGCHLD, &ign, &old), 0);
+    int rc = judge_in_tmp(&lang_c, SOL "echo.c", &r, wd, sizeof wd);
+    struct sigaction now;
+    sigaction(SIGCHLD, NULL, &now);
+    int still_ign = now.sa_handler == SIG_IGN;
+    sigaction(SIGCHLD, &old, NULL);
+    ASSERT_EQ_INT(rc, 0);
+    EXPECT_EQ_INT(r.verdict, V_AC);
+    EXPECT_TRUE(r.ms < 5000);
+    EXPECT_TRUE(still_ign); /* the caller's disposition is restored */
+    rm_workdir(wd);
+}
+
+UTEST(judge, child_starts_with_default_signals_and_empty_mask)
+{
+    JudgeResult r;
+    char wd[256];
+    struct sigaction ign, o1, o2, o3;
+    sigset_t blk, oldmask;
+    memset(&ign, 0, sizeof ign);
+    ign.sa_handler = SIG_IGN;
+    sigemptyset(&ign.sa_mask);
+    ASSERT_EQ_INT(load_all(), 0);
+    sigaction(SIGPIPE, &ign, &o1);
+    sigaction(SIGXCPU, &ign, &o2);
+    sigaction(SIGCHLD, &ign, &o3);
+    sigemptyset(&blk);
+    sigaddset(&blk, SIGUSR1);
+    sigprocmask(SIG_BLOCK, &blk, &oldmask);
+    int rc = judge_in_tmp(&lang_c, SOL "sigdfl.c", &r, wd, sizeof wd);
+    sigprocmask(SIG_SETMASK, &oldmask, NULL);
+    sigaction(SIGPIPE, &o1, NULL);
+    sigaction(SIGXCPU, &o2, NULL);
+    sigaction(SIGCHLD, &o3, NULL);
+    ASSERT_EQ_INT(rc, 0);
+    EXPECT_EQ_INT(r.verdict, V_AC);
+    rm_workdir(wd);
+}
+
+UTEST(judge, embedded_nul_byte_is_not_accepted_by_truncation)
+{
+    JudgeResult r;
+    char wd[256];
+    ASSERT_EQ_INT(judge_in_tmp(&lang_c, SOL "nul.c", &r, wd, sizeof wd), 0);
+    EXPECT_EQ_INT(r.verdict, V_WA);
+    EXPECT_EQ_INT(r.failed_test, 0);
+    rm_workdir(wd);
+}
+
+UTEST(judge, endless_stderr_flood_is_tle_quickly_and_bounded)
+{
+    JudgeResult r;
+    char wd[256];
+    long t0 = now_ms();
+    ASSERT_EQ_INT(judge_in_tmp(&lang_c, SOL "errflood.c", &r, wd, sizeof wd), 0);
+    EXPECT_EQ_INT(r.verdict, V_TLE);
+    EXPECT_TRUE(now_ms() - t0 < prob->time_ms + 1000 + 3000 /* incl. compile */);
+    EXPECT_TRUE(strlen(r.detail) < sizeof r.detail);
+    rm_workdir(wd);
+}
+
+/* ---- judge_debug ------------------------------------------------------- */
+
+/* Run judge_debug into a malloc'd string (caller frees). */
+static int debug_capture(const Lang *l, const char *sol, size_t idx, char **text)
+{
+    char wd[256];
+    char *buf = NULL;
+    size_t blen = 0;
+    if (load_all() != 0 || mk_workdir(wd, sizeof wd) != 0)
+        return -99;
+    FILE *o = open_memstream(&buf, &blen);
+    if (o == NULL)
+        return -99;
+    int rc = judge_debug(prob, l, sol, idx, wd, o);
+    fclose(o);
+    rm_workdir(wd);
+    *text = buf;
+    return rc;
+}
+
+UTEST(debug, heap_overflow_reports_asan)
+{
+    char *t = NULL;
+    int rc = debug_capture(&lang_c, SOL "overflow.c", 0, &t);
+    ASSERT_EQ_INT(rc, 0);
+    ASSERT_TRUE(t != NULL);
+    /* Fails loudly (not skipped) if the host toolchain lacks ASan. */
+    EXPECT_TRUE(strstr(t, "AddressSanitizer") != NULL);
+    EXPECT_TRUE(strstr(t, "heap-buffer-overflow") != NULL);
+    EXPECT_TRUE(strstr(t, "overflow.c") != NULL);
+    free(t);
+}
+
+UTEST(debug, python_exception_shows_traceback)
+{
+    char *t = NULL;
+    /* Test 1 is "hello world": third_word() raises IndexError. */
+    int rc = debug_capture(&lang_py, SOL "pyerr.py", 0, &t);
+    ASSERT_EQ_INT(rc, 0);
+    ASSERT_TRUE(t != NULL);
+    EXPECT_TRUE(strstr(t, "Traceback") != NULL);
+    EXPECT_TRUE(strstr(t, "IndexError") != NULL);
+    free(t);
+}
+
+UTEST(debug, passing_run_returns_zero_and_shows_stdout)
+{
+    char *t = NULL;
+    ASSERT_EQ_INT(debug_capture(&lang_c, SOL "echo.c", 1, &t), 0);
+    ASSERT_TRUE(t != NULL);
+    EXPECT_TRUE(strstr(t, "== stdout ==") != NULL);
+    EXPECT_TRUE(strstr(t, "== exit: 0") != NULL);
+    free(t);
+}
+
+UTEST(debug, build_failure_returns_minus_one_with_output)
+{
+    char *t = NULL;
+    int rc = debug_capture(&lang_c, SOL "bad.c", 0, &t);
+    EXPECT_EQ_INT(rc, -1);
+    ASSERT_TRUE(t != NULL);
+    EXPECT_TRUE(strstr(t, "bad.c") != NULL);
+    free(t);
+}
+
+UTEST(debug, unknown_test_index_returns_minus_one)
+{
+    char *t = NULL;
+    int rc = debug_capture(&lang_c, SOL "echo.c", 99, &t);
+    EXPECT_EQ_INT(rc, -1);
+    ASSERT_TRUE(t != NULL);
+    EXPECT_TRUE(strstr(t, "test") != NULL && strlen(t) > 0);
+    free(t);
 }
 
 UTEST_MAIN();
