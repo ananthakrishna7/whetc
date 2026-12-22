@@ -16,7 +16,7 @@ BUILD   ?= build
 CSTD    := -std=c11 -D_POSIX_C_SOURCE=200809L -D_DARWIN_C_SOURCE
 WARN    := -Wall -Wextra -Werror
 OPT     ?= -O2 -g
-CFLAGS  += $(CSTD) $(WARN) $(OPT) $(EXTRA_CFLAGS) -DWHETC_VERSION='"$(VERSION)"' -Isrc -Ithird_party
+CFLAGS  += $(CSTD) $(WARN) $(OPT) $(EXTRA_CFLAGS) -DWHETC_VERSION='"$(VERSION)"' -Isrc -iquote third_party
 # Vendored code: no warnings-as-errors, no extra checks.
 VCFLAGS := -std=c11 -D_POSIX_C_SOURCE=200809L -D_DARWIN_C_SOURCE -O2 -w -DSQLITE_THREADSAFE=1
 LDLIBS  += -lm
@@ -33,6 +33,7 @@ ifeq ($(SYSTEM_SQLITE),1)
 LDLIBS  += -lsqlite3
 CFLAGS  += -DWHETC_SYSTEM_SQLITE
 else
+CFLAGS  += -Ithird_party
 THIRD_C += third_party/sqlite3.c
 LDLIBS  += -lpthread -ldl
 endif
