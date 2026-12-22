@@ -14,12 +14,12 @@ DESTDIR ?=
 VERSION := 0.1.0-dev
 
 BUILD   ?= build
-CSTD    := -std=c11 -D_POSIX_C_SOURCE=200809L -D_DARWIN_C_SOURCE
+CSTD    := -std=c11 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -D_DARWIN_C_SOURCE
 WARN    := -Wall -Wextra -Werror
 OPT     ?= -O2 -g
 CFLAGS  += $(CSTD) $(WARN) $(OPT) $(EXTRA_CFLAGS) -DWHETC_VERSION='"$(VERSION)"' -Isrc -iquote third_party
 # Vendored code: no warnings-as-errors, no extra checks.
-VCFLAGS := -std=c11 -D_POSIX_C_SOURCE=200809L -D_DARWIN_C_SOURCE -O2 -w -DSQLITE_THREADSAFE=1
+VCFLAGS := -std=c11 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -D_DARWIN_C_SOURCE -O2 -w -DSQLITE_THREADSAFE=1
 LDLIBS  += -lm
 
 SRCS      := $(wildcard src/*.c)
