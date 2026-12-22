@@ -26,6 +26,7 @@ SRCS      := $(wildcard src/*.c)
 LIB_SRCS  := $(filter-out src/main.c,$(SRCS))
 LIB_OBJS  := $(patsubst src/%.c,$(BUILD)/obj/%.o,$(LIB_SRCS))
 MAIN_OBJ  := $(BUILD)/obj/main.o
+JUNIT_NORMALIZE := python3 scripts/junit-normalize.py
 TESTS     := $(wildcard tests/test_*.c)
 TEST_BINS := $(patsubst tests/%.c,$(BUILD)/tests/%,$(TESTS))
 
@@ -72,8 +73,9 @@ test: $(TEST_BINS)
 	@mkdir -p $(BUILD)/test-results; \
 	fail=0; for t in $(TEST_BINS); do \
 	  echo "== $$t"; \
-	  perl scripts/timeout.pl 30 $$t --output=$(BUILD)/test-results/$$(basename $$t).xml \
-	    || { echo "FAILED: $$t"; fail=1; }; \
+	  x=$(BUILD)/test-results/$$(basename $$t).xml; \
+	  perl scripts/timeout.pl 30 $$t --output=$$x || { echo "FAILED: $$t"; fail=1; }; \
+	  $(JUNIT_NORMALIZE) $$x || { echo "FAILED: normalising $$x"; fail=1; }; \
 	done; \
 	if [ $$fail -ne 0 ]; then echo "make test: FAILURES"; exit 1; fi; \
 	echo "make test: all test binaries passed"

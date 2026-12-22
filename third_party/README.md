@@ -46,5 +46,6 @@ the only tagged release (published 2026-06-04); newer work exists on the default
 | utest.h | https://raw.githubusercontent.com/sheredom/utest.h/pre-ai/utest.h | ce6df906983501d46efb780496263098a0c011f43dfef83739602ca532d2533a |
 
 The Unlicense text is the header comment at the top of `utest.h` itself.
-Its XML output has no `<failure>` elements: a failed `<testcase>` carries the
-failure message as its body, a passed one is empty.
+Its XML output has no `<failure>` elements (a failed `<testcase>` just carries
+the message as its body), so `scripts/junit-normalize.py` rewrites each XML after
+the run; `make test` does this automatically.
