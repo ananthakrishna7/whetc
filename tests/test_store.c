@@ -1,5 +1,5 @@
 #include "store.h"
-#include "t.h"
+#include "utest_int.h"
 
 #include <sqlite3.h>
 #include <stdio.h>
@@ -42,97 +42,97 @@ static ReviewEvent mk(const char *id, int64_t ts)
     return e;
 }
 
-static void roundtrip_attempts_in_memory(void)
+UTEST(store, roundtrip_attempts_in_memory)
 {
     Store *s = store_open(":memory:");
-    T_CHECK(s != NULL);
-    T_EQ_INT(store_add_attempt(s, "two-sum", "c", "WA", 300), 0);
-    T_EQ_INT(store_add_attempt(s, "two-sum", "c", "AC", 100), 0);
-    T_EQ_INT(store_add_attempt(s, "fizz", "python", "TLE", 200), 0);
+    ASSERT_TRUE(s != NULL);
+    EXPECT_EQ_INT(store_add_attempt(s, "two-sum", "c", "WA", 300), 0);
+    EXPECT_EQ_INT(store_add_attempt(s, "two-sum", "c", "AC", 100), 0);
+    EXPECT_EQ_INT(store_add_attempt(s, "fizz", "python", "TLE", 200), 0);
     size_t n = 99;
     int64_t *t = store_attempt_times(s, &n);
-    T_CHECK(t != NULL);
-    T_EQ_INT(n, 3);
+    EXPECT_TRUE(t != NULL);
+    EXPECT_EQ_INT(n, 3);
     if (t != NULL && n == 3) {
-        T_EQ_INT(t[0], 100);
-        T_EQ_INT(t[1], 200);
-        T_EQ_INT(t[2], 300);
+        EXPECT_EQ_INT(t[0], 100);
+        EXPECT_EQ_INT(t[1], 200);
+        EXPECT_EQ_INT(t[2], 300);
     }
     free(t);
-    T_CHECK(store_add_attempt(s, "p", "c", "0123456789abcdef", 1) != 0);
+    EXPECT_TRUE(store_add_attempt(s, "p", "c", "0123456789abcdef", 1) != 0);
     store_close(s);
 }
 
-static void add_review_twice_stores_once(void)
+UTEST(store, add_review_twice_stores_once)
 {
     Store *s = store_open(":memory:");
     ReviewEvent e = mk("id-1", 10);
-    T_EQ_INT(store_add_review(s, &e), 0);
+    EXPECT_EQ_INT(store_add_review(s, &e), 0);
     e.quality = 1; /* same id, different content: ignored */
-    T_EQ_INT(store_add_review(s, &e), 0);
+    EXPECT_EQ_INT(store_add_review(s, &e), 0);
     size_t n = 0;
     ReviewEvent *r = store_reviews(s, &n);
-    T_EQ_INT(n, 1);
+    EXPECT_EQ_INT(n, 1);
     if (r != NULL && n == 1) {
-        T_EQ_STR(r[0].id, "id-1");
-        T_EQ_INT(r[0].quality, 4);
-        T_EQ_INT(r[0].ts, 10);
-        T_EQ_STR(r[0].problem, "two-sum");
-        T_EQ_STR(r[0].device, "dev");
+        EXPECT_STREQ(r[0].id, "id-1");
+        EXPECT_EQ_INT(r[0].quality, 4);
+        EXPECT_EQ_INT(r[0].ts, 10);
+        EXPECT_STREQ(r[0].problem, "two-sum");
+        EXPECT_STREQ(r[0].device, "dev");
     }
     free(r);
     store_close(s);
 }
 
-static void reviews_persist_across_reopen(void)
+UTEST(store, reviews_persist_across_reopen)
 {
     tmp_new();
     Store *s = store_open(tmp_path);
-    T_CHECK(s != NULL);
+    ASSERT_TRUE(s != NULL);
     ReviewEvent e = mk("id-p", 5);
-    T_EQ_INT(store_add_review(s, &e), 0);
-    T_EQ_INT(store_add_attempt(s, "two-sum", "c", "AC", 7), 0);
+    EXPECT_EQ_INT(store_add_review(s, &e), 0);
+    EXPECT_EQ_INT(store_add_attempt(s, "two-sum", "c", "AC", 7), 0);
     store_close(s);
     s = store_open(tmp_path);
-    T_CHECK(s != NULL);
+    ASSERT_TRUE(s != NULL);
     size_t n = 0;
     ReviewEvent *r = store_reviews(s, &n);
-    T_EQ_INT(n, 1);
+    EXPECT_EQ_INT(n, 1);
     free(r);
-    T_EQ_INT(store_solved(s, "two-sum"), 1);
+    EXPECT_EQ_INT(store_solved(s, "two-sum"), 1);
     store_close(s);
     tmp_rm();
 }
 
-static void solved_only_after_ac(void)
+UTEST(store, solved_only_after_ac)
 {
     Store *s = store_open(":memory:");
-    T_EQ_INT(store_solved(s, "two-sum"), 0);
+    EXPECT_EQ_INT(store_solved(s, "two-sum"), 0);
     store_add_attempt(s, "two-sum", "c", "WA", 1);
-    T_EQ_INT(store_solved(s, "two-sum"), 0);
+    EXPECT_EQ_INT(store_solved(s, "two-sum"), 0);
     store_add_attempt(s, "fizz", "c", "AC", 2);
-    T_EQ_INT(store_solved(s, "two-sum"), 0);
+    EXPECT_EQ_INT(store_solved(s, "two-sum"), 0);
     store_add_attempt(s, "two-sum", "c", "AC", 3);
-    T_EQ_INT(store_solved(s, "two-sum"), 1);
+    EXPECT_EQ_INT(store_solved(s, "two-sum"), 1);
     store_close(s);
 }
 
-static void open_unwritable_path_returns_null(void)
+UTEST(store, open_unwritable_path_returns_null)
 {
-    T_CHECK(store_open("/nonexistent-dir-whetc/x.db") == NULL);
+    EXPECT_TRUE(store_open("/nonexistent-dir-whetc/x.db") == NULL);
 }
 
-static void open_newer_schema_returns_null(void)
+UTEST(store, open_newer_schema_returns_null)
 {
     tmp_new();
     Store *s = store_open(tmp_path);
-    T_CHECK(s != NULL);
+    ASSERT_TRUE(s != NULL);
     store_close(s);
     sqlite3 *db = NULL;
-    T_EQ_INT(sqlite3_open(tmp_path, &db), SQLITE_OK);
-    T_EQ_INT(sqlite3_exec(db, "PRAGMA user_version=2", NULL, NULL, NULL), SQLITE_OK);
-    T_EQ_INT(sqlite3_close(db), SQLITE_OK);
-    T_CHECK(store_open(tmp_path) == NULL);
+    EXPECT_EQ_INT(sqlite3_open(tmp_path, &db), SQLITE_OK);
+    EXPECT_EQ_INT(sqlite3_exec(db, "PRAGMA user_version=2", NULL, NULL, NULL), SQLITE_OK);
+    EXPECT_EQ_INT(sqlite3_close(db), SQLITE_OK);
+    EXPECT_TRUE(store_open(tmp_path) == NULL);
     tmp_rm();
 }
 
@@ -190,27 +190,27 @@ static int child_same_ids(int k)
     return 0;
 }
 
-static void concurrent_writers_do_not_lose_events(void)
+UTEST(store, concurrent_writers_do_not_lose_events)
 {
     tmp_new();
-    T_EQ_INT(run_children(NPROC, child_distinct), 0);
+    EXPECT_EQ_INT(run_children(NPROC, child_distinct), 0);
     Store *s = store_open(tmp_path);
     size_t n = 0;
     ReviewEvent *r = store_reviews(s, &n);
-    T_EQ_INT(n, NPROC * NPER);
+    EXPECT_EQ_INT(n, NPROC * NPER);
     free(r);
     store_close(s);
     tmp_rm();
 }
 
-static void concurrent_duplicate_ids_store_once(void)
+UTEST(store, concurrent_duplicate_ids_store_once)
 {
     tmp_new();
-    T_EQ_INT(run_children(NPROC, child_same_ids), 0);
+    EXPECT_EQ_INT(run_children(NPROC, child_same_ids), 0);
     Store *s = store_open(tmp_path);
     size_t n = 0;
     ReviewEvent *r = store_reviews(s, &n);
-    T_EQ_INT(n, NPER);
+    EXPECT_EQ_INT(n, NPER);
     free(r);
     store_close(s);
     tmp_rm();
@@ -221,11 +221,11 @@ static int child_writer_half(int k)
     return child_distinct(k);
 }
 
-static void reader_during_writes_sees_consistent_rows(void)
+UTEST(store, reader_during_writes_sees_consistent_rows)
 {
     tmp_new();
     Store *init = store_open(tmp_path);
-    T_CHECK(init != NULL);
+    ASSERT_TRUE(init != NULL);
     store_close(init);
     enum { W = 4 };
     pid_t pids[W];
@@ -236,7 +236,7 @@ static void reader_during_writes_sees_consistent_rows(void)
             _exit(child_writer_half(k));
     }
     Store *s = store_open(tmp_path);
-    T_CHECK(s != NULL);
+    ASSERT_TRUE(s != NULL);
     size_t prev = 0;
     int reads = 0, bad_rows = 0, shrank = 0, errors = 0;
     int running = W;
@@ -262,33 +262,21 @@ static void reader_during_writes_sees_consistent_rows(void)
                 int st;
                 pid_t w = waitpid(pids[k], &st, WNOHANG);
                 if (w == pids[k]) {
-                    T_CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+                    EXPECT_TRUE(WIFEXITED(st) && WEXITSTATUS(st) == 0);
                     pids[k] = 0;
                     running--;
                 }
             }
         }
     }
-    T_EQ_INT(errors, 0);
-    T_EQ_INT(bad_rows, 0);
-    T_EQ_INT(shrank, 0);
+    EXPECT_EQ_INT(errors, 0);
+    EXPECT_EQ_INT(bad_rows, 0);
+    EXPECT_EQ_INT(shrank, 0);
     size_t n = 0;
     free(store_reviews(s, &n));
-    T_EQ_INT(n, W * NPER);
+    EXPECT_EQ_INT(n, W * NPER);
     store_close(s);
     tmp_rm();
 }
 
-int main(void)
-{
-    T_RUN(roundtrip_attempts_in_memory);
-    T_RUN(add_review_twice_stores_once);
-    T_RUN(reviews_persist_across_reopen);
-    T_RUN(solved_only_after_ac);
-    T_RUN(open_unwritable_path_returns_null);
-    T_RUN(open_newer_schema_returns_null);
-    T_RUN(concurrent_writers_do_not_lose_events);
-    T_RUN(concurrent_duplicate_ids_store_once);
-    T_RUN(reader_during_writes_sees_consistent_rows);
-    return t_summary();
-}
+UTEST_MAIN();

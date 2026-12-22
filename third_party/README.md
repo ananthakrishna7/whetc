@@ -3,7 +3,10 @@
 Copied into the repo, not submodules: nothing updates itself. Bump by hand,
 update this file (version, URL, SHA-256) in the same commit.
 `make SYSTEM_SQLITE=1` links the system SQLite instead of the vendored copy.
-Vendored code is compiled with relaxed flags (no `-Werror`).
+Vendored code is compiled with relaxed flags (no `-Werror`), except `utest.h`,
+which is only included by tests and compiles clean under the project flags.
+
+Licences: SQLite public domain, tomlc17 MIT (`LICENSE.tomlc17`), utest.h Unlicense (public domain, text inside the header).
 
 ## SQLite 3.55.0 (public domain)
 
@@ -29,3 +32,19 @@ Upstream: https://github.com/cktan/tomlc17, tag `R261116` (commit bfc5b9cd953daa
 | LICENSE.tomlc17 | https://raw.githubusercontent.com/cktan/tomlc17/R261116/LICENSE | f949d0976f85076c96fc5122f0632b5a1b806d8b2badbe968c42c97230e6e79e |
 
 Verify: `shasum -a 256 third_party/*`
+
+## utest.h pre-ai (Unlicense)
+
+Single-header C/C++ unit test framework, used by every `tests/test_*.c`
+(`UTEST`, `EXPECT_*`/`ASSERT_*`, `UTEST_MAIN`; `--filter`, `--list-tests`,
+`--output=<file>` for JUnit-style XML).
+Upstream: https://github.com/sheredom/utest.h, tag `pre-ai` (commit 07447179856c4662d443c6690e3b408b20042e99),
+the only tagged release (published 2026-06-04); newer work exists on the default branch but is untagged.
+
+| File | URL | SHA-256 |
+|---|---|---|
+| utest.h | https://raw.githubusercontent.com/sheredom/utest.h/pre-ai/utest.h | ce6df906983501d46efb780496263098a0c011f43dfef83739602ca532d2533a |
+
+The Unlicense text is the header comment at the top of `utest.h` itself.
+Its XML output has no `<failure>` elements: a failed `<testcase>` carries the
+failure message as its body, a passed one is empty.

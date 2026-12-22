@@ -1,6 +1,7 @@
 # whetc build. Plain make + cc; vendored libraries live in third_party/.
 #   make                 build build/whetc
-#   make test            build and run tests/test_*.c (30 s timeout each)
+#   make test            build and run tests/test_*.c (30 s timeout each); JUnit XML
+#                        goes to $(BUILD)/test-results/<name>.xml
 #   make sanitize        same, under ASan + UBSan
 #   make check           validate problems (arrives in Task 15)
 #   make install         install to $(PREFIX) (honours DESTDIR)
@@ -63,14 +64,16 @@ $(THIRD_LIB): $(THIRD_OBJS)
 	rm -f $@
 	ar rcs $@ $^
 
-$(BUILD)/tests/%: tests/%.c tests/t.h $(LIB_OBJS) $(THIRD_LIB) $(wildcard src/*.h)
+$(BUILD)/tests/%: tests/%.c third_party/utest.h tests/utest_int.h $(LIB_OBJS) $(THIRD_LIB) $(wildcard src/*.h)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(LDFLAGS) -Itests -o $@ $< $(LIB_OBJS) $(THIRD_LIB) $(LDLIBS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LIB_OBJS) $(THIRD_LIB) $(LDLIBS)
 
 test: $(TEST_BINS)
-	@fail=0; for t in $(TEST_BINS); do \
+	@mkdir -p $(BUILD)/test-results; \
+	fail=0; for t in $(TEST_BINS); do \
 	  echo "== $$t"; \
-	  perl scripts/timeout.pl 30 $$t || { echo "FAILED: $$t"; fail=1; }; \
+	  perl scripts/timeout.pl 30 $$t --output=$(BUILD)/test-results/$$(basename $$t).xml \
+	    || { echo "FAILED: $$t"; fail=1; }; \
 	done; \
 	if [ $$fail -ne 0 ]; then echo "make test: FAILURES"; exit 1; fi; \
 	echo "make test: all test binaries passed"
