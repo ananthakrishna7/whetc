@@ -1,0 +1,15 @@
+# Language definitions. Placeholders: {src} source path, {out} output path.
+# Paths are shell-quoted by the judge before substitution.
+# Required: ext, run. Optional: compile, debug_compile, debug_run (defaults to run).
+
+[lang.c]
+ext = "c"
+compile = "cc -O2 -o {out} {src} -lm"
+run = "{out}"
+debug_compile = "cc -g -O0 -fsanitize=address,undefined -fno-omit-frame-pointer -o {out} {src} -lm"
+debug_run = "{out}"
+
+[lang.python]
+ext = "py"
+run = "python3 {src}"
+debug_run = "python3 -X dev -X faulthandler {src}"
