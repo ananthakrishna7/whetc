@@ -508,9 +508,19 @@ UTEST(debug, heap_overflow_reports_asan)
     ASSERT_EQ_INT(rc, 0);
     ASSERT_TRUE(t != NULL);
     /* Fails loudly (not skipped) if the host toolchain lacks ASan. */
-    EXPECT_TRUE(strstr(t, "AddressSanitizer") != NULL);
-    EXPECT_TRUE(strstr(t, "heap-buffer-overflow") != NULL);
-    EXPECT_TRUE(strstr(t, "overflow.c") != NULL);
+    int has_asan = strstr(t, "AddressSanitizer") != NULL;
+    int has_kind = strstr(t, "heap-buffer-overflow") != NULL;
+    int has_write = strstr(t, "WRITE of size 4") != NULL;
+    /* The faulting frame is "main .../overflow.c:11" when the host has a working
+     * symbolizer (addr2line / llvm-symbolizer); without one it is only
+     * "(.../solution.bin+0x...)". Either way the report must point at our code. */
+    int has_frame = strstr(t, "overflow.c") != NULL || strstr(t, "solution.bin") != NULL;
+    if (!(has_asan && has_kind && has_write && has_frame))
+        fprintf(stderr, "---- captured debug output ----\n%s\n---- end ----\n", t);
+    EXPECT_TRUE(has_asan);
+    EXPECT_TRUE(has_kind);
+    EXPECT_TRUE(has_write);
+    EXPECT_TRUE(has_frame);
     free(t);
 }
 
