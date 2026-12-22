@@ -24,7 +24,7 @@ test_lang 18
 test_problem 19
 test_reviewlog 10
 test_sm2 9
-test_store 9"
+test_store 11"
 
 echo "$EXPECTED" | while read -r name want; do
     xml="$RESULTS/$name.xml"

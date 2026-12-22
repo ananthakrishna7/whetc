@@ -190,6 +190,76 @@ static int child_same_ids(int k)
     return 0;
 }
 
+/* Fork n children that block on a pipe until the parent closes its write end,
+ * so all of them call fn at the same instant. Returns the count of children
+ * that did not exit 0. */
+static int run_children_barrier(int nproc, int (*fn)(int))
+{
+    enum { MAXP = 16 };
+    pid_t pids[MAXP];
+    int fds[2];
+    if (nproc > MAXP || pipe(fds) != 0)
+        return nproc;
+    for (int k = 0; k < nproc; k++) {
+        fflush(NULL);
+        pids[k] = fork();
+        if (pids[k] == 0) {
+            char c;
+            close(fds[1]);
+            (void)read(fds[0], &c, 1); /* returns 0 (EOF) on release */
+            close(fds[0]);
+            _exit(fn(k));
+        }
+    }
+    close(fds[0]);
+    close(fds[1]);
+    int bad = 0;
+    for (int k = 0; k < nproc; k++) {
+        int st = 0;
+        if (pids[k] < 0 || waitpid(pids[k], &st, 0) < 0 ||
+            !WIFEXITED(st) || WEXITSTATUS(st) != 0)
+            bad++;
+    }
+    return bad;
+}
+
+static int child_open_close(int k)
+{
+    (void)k;
+    Store *s = store_open(tmp_path);
+    if (s == NULL)
+        return 1;
+    store_close(s);
+    return 0;
+}
+
+UTEST(store, concurrent_first_open_on_fresh_file)
+{
+    for (int round = 0; round < 25; round++) {
+        tmp_new();
+        unlink(tmp_path); /* truly fresh: no file at all */
+        EXPECT_EQ_INT(run_children_barrier(16, child_open_close), 0);
+        Store *s = store_open(tmp_path);
+        EXPECT_TRUE(s != NULL);
+        store_close(s);
+        tmp_rm();
+    }
+}
+
+UTEST(store, concurrent_writers_on_fresh_file_with_barrier)
+{
+    tmp_new();
+    unlink(tmp_path);
+    EXPECT_EQ_INT(run_children_barrier(NPROC, child_distinct), 0);
+    Store *s = store_open(tmp_path);
+    size_t n = 0;
+    ReviewEvent *r = store_reviews(s, &n);
+    EXPECT_EQ_INT(n, NPROC * NPER);
+    free(r);
+    store_close(s);
+    tmp_rm();
+}
+
 UTEST(store, concurrent_writers_do_not_lose_events)
 {
     tmp_new();
