@@ -1,3 +1,5 @@
+#include <limits.h>
+#include <stddef.h>
 #include "t.h"
 #include "sm2.h"
 
@@ -77,6 +79,52 @@ static void interval_is_capped(void)
     T_EQ_INT(s.interval_days, 36500);
 }
 
+static int in_range(Sm2State s)
+{
+    return s.reps >= 0 && s.reps <= 10000
+        && s.interval_days >= 0 && s.interval_days <= 36500
+        && s.ease_milli >= 1300 && s.ease_milli <= 5000;
+}
+
+static void extreme_inputs_stay_in_range(void)
+{
+    Sm2State inputs[] = {
+        {INT_MAX, 1, 2500},
+        {INT_MIN, 1, 2500},
+        {3, INT_MAX, 2500},
+        {3, INT_MIN, 2500},
+        {3, -5, 2500},
+        {3, 16, INT_MAX},
+        {3, 16, INT_MIN},
+        {3, 16, -1},
+        {10000, 36500, 5000},
+    };
+    size_t n = sizeof inputs / sizeof inputs[0];
+    for (size_t i = 0; i < n; i++) {
+        for (int q = -2; q <= 7; q++) {
+            Sm2State out = sm2_next(inputs[i], q);
+            T_CHECK(in_range(out));
+        }
+    }
+}
+
+static void huge_reps_do_not_overflow(void)
+{
+    Sm2State s = {INT_MAX, 1, 2500};
+    Sm2State out = sm2_next(s, 5);
+    T_EQ_INT(out.reps, 10000);
+    T_CHECK(in_range(out));
+}
+
+static void negative_interval_is_treated_as_zero(void)
+{
+    Sm2State neg = sm2_next((Sm2State){3, -5, 2500}, 4);
+    Sm2State zero = sm2_next((Sm2State){3, 0, 2500}, 4);
+    T_EQ_INT(neg.reps, zero.reps);
+    T_EQ_INT(neg.interval_days, zero.interval_days);
+    T_EQ_INT(neg.ease_milli, zero.ease_milli);
+}
+
 int main(void)
 {
     T_RUN(initial_state_is_defaults);
@@ -85,5 +133,8 @@ int main(void)
     T_RUN(ease_never_drops_below_floor);
     T_RUN(quality_is_clamped);
     T_RUN(interval_is_capped);
+    T_RUN(extreme_inputs_stay_in_range);
+    T_RUN(huge_reps_do_not_overflow);
+    T_RUN(negative_interval_is_treated_as_zero);
     return t_summary();
 }
