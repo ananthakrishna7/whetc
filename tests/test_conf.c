@@ -97,4 +97,47 @@ UTEST(conf, rejects_duplicate_keys)
     EXPECT_TRUE(strstr(err, "line 2") != NULL);
 }
 
+UTEST(conf, status_lookups_tell_absent_from_wrong_type)
+{
+    char err[128];
+    const char *arr[4], *sv = NULL;
+    size_t cnt = 99;
+    long iv = 0;
+    int bv = -1;
+    Conf *t = conf_parse("s = \"x\"\ni = 5\nb = true\nlist = [\"a\", \"b\"]\n"
+                         "mixed = [\"a\", 1]\n[tab]\nk = 1\n", err, sizeof err);
+    ASSERT_TRUE(t != NULL);
+
+    EXPECT_EQ_INT(conf_get_str(t, "", "s", &sv), CONF_OK);
+    EXPECT_STREQ(sv, "x");
+    EXPECT_EQ_INT(conf_get_str(t, "", "nope", &sv), CONF_ABSENT);
+    EXPECT_EQ_INT(conf_get_str(t, "nope", "s", &sv), CONF_ABSENT);
+    EXPECT_EQ_INT(conf_get_str(t, "", "i", &sv), CONF_WRONG_TYPE);
+    EXPECT_EQ_INT(conf_get_str(t, "", "tab", &sv), CONF_WRONG_TYPE);
+
+    EXPECT_EQ_INT(conf_get_int(t, "", "i", &iv), CONF_OK);
+    EXPECT_EQ_INT(iv, 5);
+    EXPECT_EQ_INT(conf_get_int(t, "tab", "k", &iv), CONF_OK);
+    EXPECT_EQ_INT(conf_get_int(t, "", "nope", &iv), CONF_ABSENT);
+    EXPECT_EQ_INT(conf_get_int(t, "", "s", &iv), CONF_WRONG_TYPE);
+
+    EXPECT_EQ_INT(conf_get_bool(t, "", "b", &bv), CONF_OK);
+    EXPECT_EQ_INT(bv, 1);
+    EXPECT_EQ_INT(conf_get_bool(t, "", "nope", &bv), CONF_ABSENT);
+    EXPECT_EQ_INT(conf_get_bool(t, "", "i", &bv), CONF_WRONG_TYPE);
+
+    EXPECT_EQ_INT(conf_get_str_array(t, "", "list", arr, 4, &cnt), CONF_OK);
+    EXPECT_EQ_INT(cnt, 2);
+    EXPECT_STREQ(arr[1], "b");
+    EXPECT_EQ_INT(conf_get_str_array(t, "", "list", arr, 1, &cnt), CONF_OK);
+    EXPECT_EQ_INT(cnt, 1);
+    cnt = 99;
+    EXPECT_EQ_INT(conf_get_str_array(t, "", "nope", arr, 4, &cnt), CONF_ABSENT);
+    EXPECT_EQ_INT(cnt, 99);
+    EXPECT_EQ_INT(conf_get_str_array(t, "", "s", arr, 4, &cnt), CONF_WRONG_TYPE);
+    EXPECT_EQ_INT(conf_get_str_array(t, "", "mixed", arr, 4, &cnt), CONF_WRONG_TYPE);
+    EXPECT_EQ_INT(conf_get_str_array(t, "", "mixed", arr, 1, &cnt), CONF_WRONG_TYPE);
+    conf_free(t);
+}
+
 UTEST_MAIN();

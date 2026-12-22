@@ -56,6 +56,46 @@ int conf_bool(const Conf *t, const char *table, const char *key, int dflt);
 size_t conf_str_array(const Conf *t, const char *table, const char *key,
                       const char **out, size_t max);
 
+/** Outcome of a status-returning lookup. */
+typedef enum ConfStatus {
+    CONF_OK = 0,         /**< key present with the requested type; output written */
+    CONF_ABSENT = 1,     /**< table or key does not exist; output untouched */
+    CONF_WRONG_TYPE = 2  /**< key exists but has another type; output untouched */
+} ConfStatus;
+
+/**
+ * Look up a string value, telling absent apart from wrong-typed.
+ * @param out receives the string (owned by t, valid until conf_free()) on CONF_OK.
+ * @return CONF_OK, CONF_ABSENT or CONF_WRONG_TYPE.
+ */
+ConfStatus conf_get_str(const Conf *t, const char *table, const char *key, const char **out);
+
+/**
+ * Look up an integer value, telling absent apart from wrong-typed.
+ * @param out receives the value on CONF_OK.
+ * @return CONF_OK, CONF_ABSENT or CONF_WRONG_TYPE.
+ */
+ConfStatus conf_get_int(const Conf *t, const char *table, const char *key, long *out);
+
+/**
+ * Look up a boolean value, telling absent apart from wrong-typed.
+ * @param out receives 1 or 0 on CONF_OK.
+ * @return CONF_OK, CONF_ABSENT or CONF_WRONG_TYPE.
+ */
+ConfStatus conf_get_bool(const Conf *t, const char *table, const char *key, int *out);
+
+/**
+ * Read an array of strings, telling absent apart from wrong-typed.
+ * @param out   buffer of max pointers; elements are owned by t.
+ * @param max   capacity of out; at most max elements are stored.
+ * @param count receives the number stored (min(array length, max)) on CONF_OK;
+ *              a result equal to max means the array may be longer.
+ * @return CONF_OK; CONF_ABSENT if missing; CONF_WRONG_TYPE if the value is not
+ *         an array or any element (even beyond max) is not a string.
+ */
+ConfStatus conf_get_str_array(const Conf *t, const char *table, const char *key,
+                              const char **out, size_t max, size_t *count);
+
 /**
  * List tables whose dotted name starts with prefix.
  * @param prefix e.g. "lang." yields "lang.c", "lang.python"; "" lists all.

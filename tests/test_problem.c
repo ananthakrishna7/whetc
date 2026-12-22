@@ -1,4 +1,5 @@
 #include <string.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include "utest_int.h"
 #include "problem.h"
@@ -173,6 +174,33 @@ UTEST(problem, list_of_missing_root_is_empty)
     size_t n = 5, skipped = 5;
     EXPECT_TRUE(problems_list("tests/fixtures/nope", &n, &skipped) == NULL);
     EXPECT_EQ_INT(n, 0);
+}
+
+/* Returns 1 when loading the fixture fails with a message containing needle. */
+static int load_error_has(const char *fixture, const char *needle)
+{
+    char err[256], path[128];
+    snprintf(path, sizeof path, FX "%s", fixture);
+    Problem *p = problem_load(path, err, sizeof err);
+    int loaded = p != NULL;
+    free(p);
+    if (loaded || !strstr(err, needle)) {
+        printf("  fixture %s: error was \"%s\", wanted \"%s\"\n", fixture, loaded ? "(loaded)" : err, needle);
+        return 0;
+    }
+    return 1;
+}
+
+UTEST(problem, rejects_wrong_typed_values_naming_the_key)
+{
+    EXPECT_TRUE(load_error_has("time-str", "time_ms must be an integer"));
+    EXPECT_TRUE(load_error_has("mem-str", "mem_mb must be an integer"));
+    EXPECT_TRUE(load_error_has("tags-str", "tags must be an array of strings"));
+    EXPECT_TRUE(load_error_has("tags-mixed", "tags must be an array of strings"));
+    EXPECT_TRUE(load_error_has("source-int", "source must be a string"));
+    EXPECT_TRUE(load_error_has("url-int", "source_url must be a string"));
+    EXPECT_TRUE(load_error_has("title-int", "title must be a string"));
+    EXPECT_TRUE(load_error_has("diff-int", "difficulty must be a string"));
 }
 
 UTEST_MAIN();

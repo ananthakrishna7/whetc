@@ -122,6 +122,47 @@ size_t conf_str_array(const Conf *t, const char *table, const char *key,
     return n;
 }
 
+ConfStatus conf_get_str(const Conf *t, const char *table, const char *key, const char **out)
+{
+    toml_datum_t d = find(t, table, key);
+    if (d.type == TOML_UNKNOWN) return CONF_ABSENT;
+    if (d.type != TOML_STRING) return CONF_WRONG_TYPE;
+    *out = d.u.s;
+    return CONF_OK;
+}
+
+ConfStatus conf_get_int(const Conf *t, const char *table, const char *key, long *out)
+{
+    toml_datum_t d = find(t, table, key);
+    if (d.type == TOML_UNKNOWN) return CONF_ABSENT;
+    if (d.type != TOML_INT64) return CONF_WRONG_TYPE;
+    *out = (long)d.u.int64;
+    return CONF_OK;
+}
+
+ConfStatus conf_get_bool(const Conf *t, const char *table, const char *key, int *out)
+{
+    toml_datum_t d = find(t, table, key);
+    if (d.type == TOML_UNKNOWN) return CONF_ABSENT;
+    if (d.type != TOML_BOOLEAN) return CONF_WRONG_TYPE;
+    *out = d.u.boolean ? 1 : 0;
+    return CONF_OK;
+}
+
+ConfStatus conf_get_str_array(const Conf *t, const char *table, const char *key,
+                              const char **out, size_t max, size_t *count)
+{
+    toml_datum_t d = find(t, table, key);
+    if (d.type == TOML_UNKNOWN) return CONF_ABSENT;
+    if (d.type != TOML_ARRAY) return CONF_WRONG_TYPE;
+    for (int i = 0; i < d.u.arr.size; i++)
+        if (d.u.arr.elem[i].type != TOML_STRING) return CONF_WRONG_TYPE;
+    size_t n = (size_t)d.u.arr.size < max ? (size_t)d.u.arr.size : max;
+    for (size_t i = 0; i < n; i++) out[i] = d.u.arr.elem[i].u.s;
+    *count = n;
+    return CONF_OK;
+}
+
 size_t conf_tables(const Conf *t, const char *prefix, const char **out, size_t max)
 {
     size_t plen = strlen(prefix), n = 0;

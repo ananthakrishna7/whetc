@@ -71,11 +71,27 @@ static char *read_file(const char *path)
     return buf;
 }
 
+/* Optional string key: absent -> *out NULL; wrong type -> error. Returns 0 or -1. */
+static int opt_str(const Conf *c, const char *slug, const char *key, const char **out,
+                   char *err, size_t errlen)
+{
+    *out = NULL;
+    ConfStatus st = conf_get_str(c, "", key, out);
+    if (st == CONF_WRONG_TYPE) {
+        *out = NULL;
+        fail(err, errlen, "problem '%s': meta.toml: %s must be a string", slug, key);
+        return -1;
+    }
+    return 0;
+}
+
 /* Fill a fixed buffer from an optional string key. Returns 0 or -1 (message set). */
 static int str_field(const Conf *c, const char *slug, const char *key, char *dst, size_t cap,
                      char *err, size_t errlen)
 {
-    const char *v = conf_str(c, "", key);
+    const char *v;
+    if (opt_str(c, slug, key, &v, err, errlen) != 0)
+        return -1;
     if (!v)
         return 0;
     if (copy_exact(dst, cap, v) != 0) {
@@ -88,7 +104,11 @@ static int str_field(const Conf *c, const char *slug, const char *key, char *dst
 static int in_range(const Conf *c, const char *slug, const char *key, long dflt, long lo, long hi,
                     int *out, char *err, size_t errlen)
 {
-    long v = conf_int(c, "", key, dflt);
+    long v = dflt;
+    if (conf_get_int(c, "", key, &v) == CONF_WRONG_TYPE) {
+        fail(err, errlen, "problem '%s': meta.toml: %s must be an integer", slug, key);
+        return -1;
+    }
     if (v < lo || v > hi) {
         fail(err, errlen, "problem '%s': %s must be %ld..%ld (got %ld)", slug, key, lo, hi, v);
         return -1;
@@ -189,8 +209,10 @@ Problem *problem_load(const char *dir, char *err, size_t errlen)
         goto bad;
     }
 
-    const char *title = conf_str(c, "", "title");
-    const char *diff = conf_str(c, "", "difficulty");
+    const char *title, *diff;
+    if (opt_str(c, p->slug, "title", &title, err, errlen) ||
+        opt_str(c, p->slug, "difficulty", &diff, err, errlen))
+        goto badc;
     if (!title || !*title) {
         fail(err, errlen, "problem '%s': meta.toml needs a title", p->slug);
         goto badc;
@@ -210,7 +232,9 @@ Problem *problem_load(const char *dir, char *err, size_t errlen)
         goto badc;
 
     snprintf(p->source, sizeof p->source, "original");
-    const char *src = conf_str(c, "", "source");
+    const char *src;
+    if (opt_str(c, p->slug, "source", &src, err, errlen))
+        goto badc;
     if (src) {
         if (strcmp(src, "original") && strcmp(src, "link-only")) {
             fail(err, errlen, "problem '%s': source must be \"original\" or \"link-only\"", p->slug);
@@ -224,7 +248,11 @@ Problem *problem_load(const char *dir, char *err, size_t errlen)
         goto badc;
 
     const char *tags[9];
-    size_t nt = conf_str_array(c, "", "tags", tags, 9);
+    size_t nt = 0;
+    if (conf_get_str_array(c, "", "tags", tags, 9, &nt) == CONF_WRONG_TYPE) {
+        fail(err, errlen, "problem '%s': meta.toml: tags must be an array of strings", p->slug);
+        goto badc;
+    }
     if (nt > 8) {
         fail(err, errlen, "problem '%s': too many tags (max 8)", p->slug);
         goto badc;
