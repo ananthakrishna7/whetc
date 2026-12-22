@@ -1,0 +1,8 @@
+title = "Linked"
+difficulty = "hard"
+source = "link-only"
+source_url = "https://example.org/p/1"
+source_licence = "CC-BY-SA-4.0"
+attribution = "Example Authors"
+time_ms = 500
+mem_mb = 64

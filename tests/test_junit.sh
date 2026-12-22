@@ -20,6 +20,7 @@ make test >/dev/null || { echo "FAIL: make test did not pass" >&2; exit 1; }
 # <binary> <expected number of <testcase> elements>
 EXPECTED="test_conf 7
 test_heat 17
+test_problem 18
 test_reviewlog 10
 test_sm2 9
 test_store 9"
