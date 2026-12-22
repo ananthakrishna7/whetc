@@ -135,7 +135,7 @@ static void render_uses_no_escape_codes_when_color_off(void)
 {
     int counts[10] = {0, 1, 2, 3, 4, 6, 7, 20, 0, 1};
     char buf[1024];
-    size_t need = heat_render(counts, 10, 0, buf, sizeof buf);
+    size_t need = heat_render(counts, 10, 20000, 0, buf, sizeof buf);
     T_CHECK(strchr(buf, '\x1b') == NULL);
     T_EQ_INT(need, strlen(buf));
     T_CHECK(strncmp(buf, "Mon ", 4) == 0);
@@ -161,7 +161,7 @@ static void render_emits_color_when_on(void)
 {
     int counts[3] = {0, 1, 9};
     char buf[1024];
-    heat_render(counts, 3, 1, buf, sizeof buf);
+    heat_render(counts, 3, 20000, 1, buf, sizeof buf);
     T_CHECK(strstr(buf, "\x1b[") != NULL);
     T_CHECK(strstr(buf, "\x1b[0m") != NULL);
 }
@@ -171,12 +171,12 @@ static void render_never_overflows_and_terminates(void)
     int counts[30];
     for (int i = 0; i < 30; i++) counts[i] = i;
     char full[4096];
-    size_t need = heat_render(counts, 30, 1, full, sizeof full);
+    size_t need = heat_render(counts, 30, 20000, 1, full, sizeof full);
     T_EQ_INT(need, strlen(full));
     for (size_t cap = 0; cap <= 64; cap++) {
         char guard[80];
         memset(guard, 'Z', sizeof guard);
-        size_t r = heat_render(counts, 30, 1, guard, cap);
+        size_t r = heat_render(counts, 30, 20000, 1, guard, cap);
         T_EQ_INT(r, need);
         for (size_t i = cap; i < sizeof guard; i++)
             T_CHECK(guard[i] == 'Z');
@@ -186,8 +186,39 @@ static void render_never_overflows_and_terminates(void)
         }
     }
     char one[1] = {'x'};
-    heat_render(counts, 0, 0, one, 1);
+    heat_render(counts, 0, 20000, 0, one, 1);
     T_EQ_INT(one[0], 0);
+}
+
+static void render_weekday_alignment_is_fixed_by_today_day(void)
+{
+    set_tz("America/New_York");
+    int counts[1] = {5};
+    char buf[256];
+    /* 2026-06-08 is a Monday, 2026-06-14 a Sunday. */
+    heat_render(counts, 1, heat_local_day(utc(2026, 6, 8, 16, 0)), 0, buf, sizeof buf);
+    T_CHECK(strstr(buf, "Mon * \n") != NULL);
+    T_CHECK(strstr(buf, "Sun   \n") != NULL);
+    heat_render(counts, 1, heat_local_day(utc(2026, 6, 14, 16, 0)), 0, buf, sizeof buf);
+    T_CHECK(strstr(buf, "Sun * \n") != NULL);
+    T_CHECK(strstr(buf, "Mon   \n") != NULL);
+    /* Sunday then Monday: two columns, Mon row blank first, '*' second. */
+    int two[2] = {5, 5};
+    heat_render(two, 2, heat_local_day(utc(2026, 6, 15, 16, 0)), 0, buf, sizeof buf);
+    T_CHECK(strstr(buf, "Mon   * \n") != NULL);
+    T_CHECK(strstr(buf, "Sun *   \n") != NULL);
+}
+
+static void streak_caps_at_max(void)
+{
+    static int64_t ts[HEAT_MAX_STREAK + 1];
+    int64_t today = 20000;
+    for (int i = 0; i <= HEAT_MAX_STREAK; i++)
+        ts[i] = (int64_t)(today - i) * 86400 + 12 * 3600;
+    set_tz("UTC");
+    T_EQ_INT(heat_streak(ts, HEAT_MAX_STREAK, today), HEAT_MAX_STREAK);
+    T_EQ_INT(heat_streak(ts, HEAT_MAX_STREAK + 1, today), HEAT_MAX_STREAK);
+    set_tz("America/New_York");
 }
 
 int main(void)
@@ -210,6 +241,8 @@ int main(void)
     T_RUN(render_uses_no_escape_codes_when_color_off);
     T_RUN(render_emits_color_when_on);
     T_RUN(render_never_overflows_and_terminates);
+    T_RUN(render_weekday_alignment_is_fixed_by_today_day);
+    T_RUN(streak_caps_at_max);
     if (old) setenv("TZ", saved, 1); else unsetenv("TZ");
     tzset();
     return t_summary();

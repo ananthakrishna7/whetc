@@ -8,7 +8,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/** Longest streak heat_streak can report; older activity is not examined. */
+/** Longest streak heat_streak can report: a longer run is reported as exactly
+ *  this many days, and activity older than this is not examined. */
 #define HEAT_MAX_STREAK 3660
 
 /**
@@ -52,9 +53,9 @@ int heat_streak(const int64_t *ts, size_t n, int64_t today_day);
 /**
  * Render counts as a GitHub-style grid: 7 rows (Mon..Sun), one column per
  * week, each row prefixed by its weekday name, newline-terminated.
- * counts[days-1] is taken to be the current local day (the local day at the
- * time of the call), which fixes the weekday of every cell; the day number to
- * weekday map uses 1970-01-01 = Thursday. The first column may be partial and
+ * counts[days-1] is the local day today_day, which fixes the weekday of every
+ * cell; the day number to weekday map uses 1970-01-01 = Thursday. Pure: the
+ * clock is never read. The first column may be partial and
  * cells outside the range are blank.
  * Level per count: 0 -> 0, 1 -> 1, 2-3 -> 2, 4-6 -> 3, 7+ -> 4 (negative = 0),
  * drawn as '.', ':', '+', '*', '#'. With use_color nonzero each cell is
@@ -63,12 +64,13 @@ int heat_streak(const int64_t *ts, size_t n, int64_t today_day);
  * and always NUL-terminated (buflen 0 writes nothing).
  * @param counts    per-day counts, oldest first.
  * @param days      number of entries; <= 0 renders an empty string.
+ * @param today_day local day number (see heat_local_day) of counts[days-1].
  * @param use_color nonzero to emit ANSI colour.
  * @param buf       destination buffer.
  * @param buflen    size of buf in bytes.
  * @return full length the output needs, excluding the NUL (snprintf style);
  *         the output was truncated iff the result is >= buflen.
  */
-size_t heat_render(const int *counts, int days, int use_color, char *buf, size_t buflen);
+size_t heat_render(const int *counts, int days, int64_t today_day, int use_color, char *buf, size_t buflen);
 
 #endif

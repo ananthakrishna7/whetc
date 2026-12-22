@@ -81,7 +81,7 @@ static int level_of(int c)
     return 4;
 }
 
-size_t heat_render(const int *counts, int days, int use_color, char *buf, size_t buflen)
+size_t heat_render(const int *counts, int days, int64_t today_day, int use_color, char *buf, size_t buflen)
 {
     static const char *const names[7] = {"Mon ", "Tue ", "Wed ", "Thu ", "Fri ", "Sat ", "Sun "};
     static const char glyph[5] = {'.', ':', '+', '*', '#'};
@@ -91,8 +91,7 @@ size_t heat_render(const int *counts, int days, int use_color, char *buf, size_t
 
     if (days > 0 && counts != NULL) {
         /* Mon=0; 1970-01-01 (day 0) was a Thursday (3). */
-        int64_t today = heat_local_day((int64_t)time(NULL));
-        int64_t first = today - (days - 1);
+        int64_t first = today_day - (days - 1);
         int offset = (int)((((first + 3) % 7) + 7) % 7);
         int weeks = (offset + days + 6) / 7;
         for (int row = 0; row < 7; row++) {
