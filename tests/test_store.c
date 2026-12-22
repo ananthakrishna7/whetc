@@ -1,6 +1,7 @@
 #include "store.h"
 #include "t.h"
 
+#include <sqlite3.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/wait.h>
@@ -127,10 +128,11 @@ static void open_newer_schema_returns_null(void)
     Store *s = store_open(tmp_path);
     T_CHECK(s != NULL);
     store_close(s);
-    char cmd[400];
-    snprintf(cmd, sizeof cmd, "sqlite3 '%s' 'PRAGMA user_version=2' 2>/dev/null", tmp_path);
-    if (system(cmd) == 0)
-        T_CHECK(store_open(tmp_path) == NULL);
+    sqlite3 *db = NULL;
+    T_EQ_INT(sqlite3_open(tmp_path, &db), SQLITE_OK);
+    T_EQ_INT(sqlite3_exec(db, "PRAGMA user_version=2", NULL, NULL, NULL), SQLITE_OK);
+    T_EQ_INT(sqlite3_close(db), SQLITE_OK);
+    T_CHECK(store_open(tmp_path) == NULL);
     tmp_rm();
 }
 
