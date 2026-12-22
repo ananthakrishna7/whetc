@@ -1,6 +1,7 @@
 #include "store.h"
 #include "utest_int.h"
 
+#include <errno.h>
 #include <sqlite3.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -206,7 +207,12 @@ static int run_children_barrier(int nproc, int (*fn)(int))
         if (pids[k] == 0) {
             char c;
             close(fds[1]);
-            (void)read(fds[0], &c, 1); /* returns 0 (EOF) on release */
+            ssize_t got;
+            do {
+                got = read(fds[0], &c, 1); /* 0 (EOF) is the release signal */
+            } while (got < 0 && errno == EINTR);
+            if (got < 0)
+                _exit(3);
             close(fds[0]);
             _exit(fn(k));
         }
