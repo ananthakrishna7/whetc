@@ -7,14 +7,14 @@ Note on provenance: the macOS machine this was written on has Developer Mode
 off (`DevToolsSecurity -status`), so lldb could not attach to a process there
 ("cannot get permission to debug processes"). The transcript below was captured
 with lldb 19.1.7 on Linux aarch64 (`gcc:latest` Docker image); the commands are
-the same on macOS. On macOS run `sudo DevToolsSecurity -enable` once first. Apple's
+expected to be the same on macOS (untested there). On macOS run `sudo DevToolsSecurity -enable` once first. Apple's
 clang is expected to accept the same `-fsanitize=address` flags and to use the same
 sanitizer symbol `__asan_report_store4`, but this is untested on macOS.
 
 ## Build and start
 
 The flags match `debug_compile` in `languages.toml`. The transcript was recorded
-with `-fsanitize=address` only (no behavioural difference here).
+with `-fsanitize=address` only (not tested with `undefined`).
 
     cc -g -O0 -fsanitize=address,undefined -fno-omit-frame-pointer -o overflow overflow.c -lm
     lldb ./overflow

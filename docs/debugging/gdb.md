@@ -14,7 +14,7 @@ makes the bad write fail at the exact line:
 
 Feed a test through stdin from inside gdb: `run < tests/fixtures/judge/echo-two/tests/01.in`.
 In the transcripts below `in.txt` is a copy of that file (this program ignores stdin).
-The transcript was recorded with `-fsanitize=address` only; the `undefined` flag changes nothing here.
+The transcript was recorded with `-fsanitize=address` only; not tested with `undefined`.
 
 ## Commands
 

@@ -477,7 +477,7 @@ UTEST(judge, endless_stderr_flood_is_tle_quickly_and_bounded)
     ASSERT_EQ_INT(judge_in_tmp(&lang_c, SOL "errflood.c", &r, wd, sizeof wd), 0);
     EXPECT_EQ_INT(r.verdict, V_TLE);
     EXPECT_TRUE(now_ms() - t0 < prob->time_ms + 1000 + 3000 /* incl. compile */);
-    EXPECT_TRUE(strstr(r.detail, "time limit") != NULL);
+    EXPECT_TRUE(strstr(r.detail, "time limit of") != NULL);
     rm_workdir(wd);
 }
 

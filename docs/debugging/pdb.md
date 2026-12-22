@@ -32,7 +32,7 @@ Edit the solution (reading from a file, as above) and stop just before the call:
         print(third_word(line))
 
 `python3 sol.py` then stops at that line with a `(Pdb)` prompt (not run here
-beyond the `python3 -m pdb` session below; the commands are identical):
+beyond the `python3 -m pdb` session below; the commands are expected to be identical):
 `p line`, `step` into `third_word`, `where`, `continue`.
 
 ## Commands

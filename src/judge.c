@@ -294,7 +294,7 @@ static void run_cmd(const RunSpec *sp, RunOut *ro)
         fail(ro, "sigaction");
         goto cleanup;
     }
-    chld_saved = 1; /* NB: the SIGCHLD swap is process-wide, so judge_run is not thread-safe */
+    chld_saved = 1; /* NB: the SIGCHLD swap is process-wide, so run_cmd (used by judge_run and judge_debug) is not thread-safe */
     fflush(NULL);
     pid = fork();
     if (pid < 0) {
