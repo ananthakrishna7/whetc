@@ -6,13 +6,15 @@ Worked example: `tests/fixtures/solutions/overflow.c`, a heap overflow
 
 ## Build and start
 
-Compile with `-g -O0` so variables are not optimised away. Adding AddressSanitizer
+Compile with `-g -O0` (same flags as `debug_compile` in `languages.toml`) so variables are not optimised away. Adding AddressSanitizer
 makes the bad write fail at the exact line:
 
-    gcc -g -O0 -fsanitize=address -fno-omit-frame-pointer -o overflow overflow.c
+    gcc -g -O0 -fsanitize=address,undefined -fno-omit-frame-pointer -o overflow overflow.c -lm
     gdb ./overflow
 
-Feed a test through stdin from inside gdb: `run < tests/01.in`.
+Feed a test through stdin from inside gdb: `run < tests/fixtures/judge/echo-two/tests/01.in`.
+In the transcripts below `in.txt` is a copy of that file (this program ignores stdin).
+The transcript was recorded with `-fsanitize=address` only; the `undefined` flag changes nothing here.
 
 ## Commands
 
@@ -27,7 +29,7 @@ Feed a test through stdin from inside gdb: `run < tests/01.in`.
 | `info locals` | all locals of the frame |
 | `delete N`, `quit` | remove a breakpoint, leave |
 
-## Session
+## Session (abridged)
 
 Stop on the iteration that overflows, inspect, then break inside the sanitizer
 to get a backtrace at the faulting store:

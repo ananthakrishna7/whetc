@@ -477,7 +477,7 @@ UTEST(judge, endless_stderr_flood_is_tle_quickly_and_bounded)
     ASSERT_EQ_INT(judge_in_tmp(&lang_c, SOL "errflood.c", &r, wd, sizeof wd), 0);
     EXPECT_EQ_INT(r.verdict, V_TLE);
     EXPECT_TRUE(now_ms() - t0 < prob->time_ms + 1000 + 3000 /* incl. compile */);
-    EXPECT_TRUE(strlen(r.detail) < sizeof r.detail);
+    EXPECT_TRUE(strstr(r.detail, "time limit") != NULL);
     rm_workdir(wd);
 }
 
@@ -533,6 +533,16 @@ UTEST(debug, passing_run_returns_zero_and_shows_stdout)
     ASSERT_TRUE(t != NULL);
     EXPECT_TRUE(strstr(t, "== stdout ==") != NULL);
     EXPECT_TRUE(strstr(t, "== exit: 0") != NULL);
+    free(t);
+}
+
+UTEST(debug, stderr_flood_is_truncated_with_visible_marker)
+{
+    char *t = NULL;
+    ASSERT_EQ_INT(debug_capture(&lang_c, SOL "errflood.c", 0, &t), 0);
+    ASSERT_TRUE(t != NULL);
+    EXPECT_TRUE(strstr(t, "(stderr truncated at 1048576 bytes)") != NULL);
+    EXPECT_TRUE(strstr(t, "timed out") != NULL);
     free(t);
 }
 

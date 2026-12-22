@@ -48,6 +48,7 @@ typedef struct RunOut {
     char *err;               /**< stderr kept up to err_cap; malloc'd, NUL-terminated */
     size_t errlen;
     size_t errcap;           /**< allocated size of err */
+    int err_trunc;           /**< nonzero: stderr beyond err_cap was discarded */
     int ms;
     char why[128];           /**< RUN_FAIL reason */
 } RunOut;
@@ -163,8 +164,10 @@ static int drain(int fd, int is_out, const RunSpec *sp, RunOut *ro, int *over, l
                 }
             } else {
                 size_t take = (size_t)n;
-                if (take > sp->err_cap - ro->errlen)
+                if (take > sp->err_cap - ro->errlen) {
                     take = sp->err_cap - ro->errlen;
+                    ro->err_trunc = 1;
+                }
                 if (take > 0) {
                     if (grow(&ro->err, &ro->errcap, ro->errlen + take + 1) != 0) {
                         errno = ENOMEM;
@@ -291,7 +294,7 @@ static void run_cmd(const RunSpec *sp, RunOut *ro)
         fail(ro, "sigaction");
         goto cleanup;
     }
-    chld_saved = 1;
+    chld_saved = 1; /* NB: the SIGCHLD swap is process-wide, so judge_run is not thread-safe */
     fflush(NULL);
     pid = fork();
     if (pid < 0) {
@@ -699,6 +702,8 @@ int judge_debug(const Problem *p, const Lang *l, const char *solution_path, size
     fwrite(ro.err, 1, ro.errlen, out);
     if (ro.errlen > 0 && ro.err[ro.errlen - 1] != '\n')
         fputc('\n', out);
+    if (ro.err_trunc)
+        fprintf(out, "(stderr truncated at %zu bytes)\n", (size_t)DEBUG_ERR_CAP);
     if (ro.status == RUN_TIMEOUT)
         fprintf(out, "== exit: timed out after %d ms ==\n", p->time_ms);
     else if (ro.status == RUN_OVERFLOW)

@@ -6,7 +6,7 @@ because `third_word()` is given the two-word line `hello world`
 
 ## See the failure first
 
-The debug re-run (or `python3 -X dev -X faulthandler pyerr.py < 01.in`) prints
+The debug re-run (or `python3 -X dev -X faulthandler tests/fixtures/solutions/pyerr.py < tests/fixtures/judge/echo-two/tests/01.in`) prints
 the traceback on stderr:
 
     IndexError: list index out of range
@@ -23,6 +23,18 @@ or put `breakpoint()` where you want to stop and run `python3 sol.py`
 (`breakpoint()` calls pdb in Python 3.7+). An uncaught exception under
 `python3 -m pdb` drops into post-mortem mode at the failing line.
 
+### `breakpoint()` variant
+
+Edit the solution (reading from a file, as above) and stop just before the call:
+
+    for line in open("01.in"):
+        breakpoint()
+        print(third_word(line))
+
+`python3 sol.py` then stops at that line with a `(Pdb)` prompt (not run here
+beyond the `python3 -m pdb` session below; the commands are identical):
+`p line`, `step` into `third_word`, `where`, `continue`.
+
 ## Commands
 
 | Command | Does |
@@ -35,10 +47,10 @@ or put `breakpoint()` where you want to stop and run `python3 sol.py`
 | `list` (`l`) | show source around the current line |
 | `quit` (`q`) | leave |
 
-## Session
+## Session (abridged)
 
 `sol.py` is `pyerr.py` with `sys.stdin` replaced by `open("01.in")`
-(`01.in` is `hello world` / `second line`):
+(`01.in` is a copy of `tests/fixtures/judge/echo-two/tests/01.in`: `hello world` / `second line`):
 
     $ python3 -m pdb sol.py
     > /private/tmp/dbg/sol.py(1)<module>()

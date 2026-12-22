@@ -1,4 +1,4 @@
-# Debugging a C solution with lldb (macOS)
+# Debugging a C solution with lldb (macOS; transcript from Linux)
 
 Worked example: `tests/fixtures/solutions/overflow.c`, a heap overflow
 (`a[4]` on a 4-int array).
@@ -8,12 +8,15 @@ off (`DevToolsSecurity -status`), so lldb could not attach to a process there
 ("cannot get permission to debug processes"). The transcript below was captured
 with lldb 19.1.7 on Linux aarch64 (`gcc:latest` Docker image); the commands are
 the same on macOS. On macOS run `sudo DevToolsSecurity -enable` once first. Apple's
-clang accepts the same `-fsanitize=address` flags; its sanitizer symbol for a
-4-byte store is also `__asan_report_store4`.
+clang is expected to accept the same `-fsanitize=address` flags and to use the same
+sanitizer symbol `__asan_report_store4`, but this is untested on macOS.
 
 ## Build and start
 
-    cc -g -O0 -fsanitize=address -fno-omit-frame-pointer -o overflow overflow.c
+The flags match `debug_compile` in `languages.toml`. The transcript was recorded
+with `-fsanitize=address` only (no behavioural difference here).
+
+    cc -g -O0 -fsanitize=address,undefined -fno-omit-frame-pointer -o overflow overflow.c -lm
     lldb ./overflow
 
 ## Commands
@@ -21,7 +24,7 @@ clang accepts the same `-fsanitize=address` flags; its sanitizer symbol for a
 | Command | Does |
 |---|---|
 | `breakpoint set --file F --line N [--condition 'i == 4']` | stop there (`b F:N` also works) |
-| `process launch -i in.txt` | start with stdin from a file |
+| `process launch -i tests/fixtures/judge/echo-two/tests/01.in` | start with stdin from a file (below, `in.txt` is a copy; this program ignores stdin) |
 | `next` / `step` | one line, over / into calls |
 | `continue` | run on |
 | `frame variable i`, `expression -- EXPR` | print variables / evaluate |
@@ -29,7 +32,7 @@ clang accepts the same `-fsanitize=address` flags; its sanitizer symbol for a
 | `thread backtrace` / `frame select N` | backtrace / select a frame |
 | `quit` | leave |
 
-## Session
+## Session (abridged)
 
     (lldb) breakpoint set --file overflow.c --line 11 --condition 'i == 4'
     Breakpoint 1: where = overflow`main + 48 at overflow.c:11:10, address = 0x00000000004009b4
